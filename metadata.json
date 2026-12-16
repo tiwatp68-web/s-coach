@@ -1,0 +1,6 @@
+{
+  "name": "S-COACH AI",
+  "description": "Supervision & Coaching Intelligence Platform — แพลตฟอร์มส่งเสริมการนิเทศ การโค้ช และการพัฒนาวิชาชีพครูด้วย AI",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

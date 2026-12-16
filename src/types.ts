@@ -1,0 +1,171 @@
+export type UserRole = 'teacher' | 'supervisor' | 'director' | 'admin';
+
+export type ScreenId =
+  | 'dashboard'
+  | 'supervision_plan'
+  | 'growth_goals'
+  | 'teaching_log'
+  | 'ai_coach'
+  | 'coaching_record'
+  | 'plc'
+  | 'passport'
+  | 'trust_center'
+  | 'profile'
+  | 'admin_portal';
+
+export type AiMode =
+  | 'lesson_plan'
+  | 'worksheet'
+  | 'active_learning'
+  | 'reflection'
+  | 'supervisor_report';
+
+export interface GrowthMilestone {
+  id: string;
+  label: string;
+  completed: boolean;
+}
+
+export interface GrowthGoal {
+  id: string;
+  title: string;
+  description: string;
+  subject: string;
+  coCreatedWith: string;
+  milestones: GrowthMilestone[];
+  updatedAt: string;
+}
+
+export interface TeachingLog {
+  id: string;
+  date: string;
+  subject: string;
+  grade: string;
+  topic: string;
+  method: string;
+  engagementNote: string;
+  whatWorked: string;
+  nextAdjustment: string;
+  evidenceTitle?: string;
+}
+
+export interface SupervisionPlan {
+  id: string;
+  title: string;
+  targetGroup: string;
+  needIdentified: string;
+  sharedGoal: string;
+  methods: string[];
+  tools: string;
+  period: string;
+  status: 'กำลังดำเนินการ' | 'วางแผนร่วมกัน' | 'สรุปผลแล้ว';
+}
+
+export interface CoachingRecord {
+  id: string;
+  date: string;
+  teacherName: string;
+  schoolName: string;
+  supervisorName: string;
+  format: 'เยี่ยมชั้นเรียนกัลยาณมิตร' | 'สนทนาสะท้อนคิด' | 'Co-teaching' | 'นัดหมายออนไลน์';
+  topic: string;
+  sharedAgreement: string;
+  encouragementNote: string;
+  status: 'บันทึกแล้ว' | 'นัดหมายล่วงหน้า';
+}
+
+export interface PlcComment {
+  id: string;
+  author: string;
+  roleLabel: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface PlcPost {
+  id: string;
+  author: string;
+  school: string;
+  group: string;
+  category: 'แบ่งปันแผนการสอน' | 'แลกเปลี่ยนนวัตกรรม' | 'ปรึกษาปัญหาการสอน' | 'Best Practice';
+  title: string;
+  summary: string;
+  images?: string[];
+  pdpaConfirmed?: boolean;
+  likes: number;
+  likedByMe: boolean;
+  savedByMe: boolean;
+  comments: PlcComment[];
+  createdAt: string;
+}
+
+export interface PortfolioItem {
+  id: string;
+  title: string;
+  category: 'แผนการสอน' | 'สื่อและนวัตกรรม' | 'บันทึกสะท้อนคิด' | 'ชิ้นงานนักเรียน (ไม่ระบุตัวตน)';
+  date: string;
+  note: string;
+}
+
+export interface CertificateItem {
+  id: string;
+  title: string;
+  issuer: string;
+  date: string;
+  hours: number;
+  description: string;
+}
+
+export interface AiChatMessage {
+  id: string;
+  sender: 'user' | 'ai';
+  mode?: AiMode;
+  text: string;
+  timestamp: string;
+}
+
+export interface PrivacyConsentSettings {
+  shareGoalsWithSupervisor: boolean;
+  shareTeachingLogsWithSupervisor: boolean;
+  sharePlcPostsPublicly: boolean;
+  allowAiSynthesisWithHumanReview: boolean;
+  strictSeparateEvaluationData: boolean;
+  disableStudentPii: boolean;
+}
+
+export interface AccessLogEntry {
+  id: string;
+  timestamp: string;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  purpose: string;
+}
+
+export interface TeacherSummaryForSupervisor {
+  id: string;
+  name: string;
+  school: string;
+  subject: string;
+  focusGoal: string;
+  progressPercent: number;
+  lastCoachingDate: string;
+  supportNeed: string;
+}
+
+export interface ScoachState {
+  role: UserRole;
+  schoolName: string;
+  goals: GrowthGoal[];
+  teachingLogs: TeachingLog[];
+  supervisionPlans: SupervisionPlan[];
+  coachingRecords: CoachingRecord[];
+  plcPosts: PlcPost[];
+  portfolioItems: PortfolioItem[];
+  certificates: CertificateItem[];
+  aiMessages: AiChatMessage[];
+  privacy: PrivacyConsentSettings;
+  accessLogs: AccessLogEntry[];
+  supervisedTeachers: TeacherSummaryForSupervisor[];
+  synthesizedReportNote: string;
+}

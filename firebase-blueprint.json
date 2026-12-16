@@ -1,0 +1,264 @@
+{
+  "entities": {
+    "UserWorkspaceProfile": {
+      "title": "UserWorkspaceProfile",
+      "description": "Public-safe workspace profile and selected portal persona for an authenticated Google user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google account",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL from Google account",
+          "maxLength": 500
+        },
+        "persona": {
+          "type": "string",
+          "description": "Selected portal mode (teacher, supervisor, or verified admin)",
+          "enum": ["teacher", "supervisor", "admin"]
+        },
+        "schoolName": {
+          "type": "string",
+          "description": "School or educational office name entered by user",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial profile creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update"
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "persona", "schoolName", "createdAt", "updatedAt"]
+    },
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "UID-keyed administrator record granting full platform management access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "label", "createdAt"]
+    },
+    "AdminEmailEntry": {
+      "title": "AdminEmailEntry",
+      "description": "Email-keyed allowlist granting admin portal login to verified Google accounts.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "label", "addedBy", "createdAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Owner-isolated PII contact record containing the authenticated user's email address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email address",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "UserPersonalRecord": {
+      "title": "UserPersonalRecord",
+      "description": "Personal teacher or supervisor record (goals, teaching logs, supervision plans, coaching records, portfolio items) owned strictly by the user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordType": {
+          "type": "string",
+          "enum": ["goal", "teaching_log", "supervision_plan", "coaching_record", "portfolio_item", "report_note", "plc_bookmark"]
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured map containing the record fields"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "recordType", "payload", "createdAt", "updatedAt"]
+    },
+    "SharedPlcPost": {
+      "title": "SharedPlcPost",
+      "description": "Shared PLC community post visible to all authenticated teachers and supervisors.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "school": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["แบ่งปันแผนการสอน", "แลกเปลี่ยนนวัตกรรม", "ปรึกษาปัญหาการสอน", "Best Practice"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "images": {
+          "type": "array",
+          "description": "Up to 3 PDPA-compliant compressed JPEG/WebP image data URLs with EXIF stripped",
+          "maxItems": 3
+        },
+        "pdpaConfirmed": {
+          "type": "boolean",
+          "description": "Explicit user confirmation that uploaded images comply with PDPA (no identifiable student faces/PII without consent)"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["community"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "authorUid", "author", "school", "group", "category", "title", "summary", "images", "pdpaConfirmed", "visibility", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "Verified administrator UID registry."
+    },
+    "/adminEmails/{email}": {
+      "schema": { "$ref": "#/entities/AdminEmailEntry" },
+      "description": "Verified Google email allowlist for platform administrators."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspaceProfile" },
+      "description": "Authenticated user workspace profile, schoolName, and chosen Teacher/Supervisor/Admin persona."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Isolated PII subcollection restricted strictly to the document owner and verified platform administrators."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/UserPersonalRecord" },
+      "description": "Owner-scoped and admin-manageable personal teaching, goal, supervision, coaching, and portfolio records."
+    },
+    "/plcPosts/{postId}": {
+      "schema": { "$ref": "#/entities/SharedPlcPost" },
+      "description": "Shared PLC community posts accessible across authenticated users."
+    }
+  }
+}
