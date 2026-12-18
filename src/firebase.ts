@@ -24,7 +24,12 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { CoachingRecord, PlcPost, SupervisorDirectoryEntry } from './types';
+import {
+  CoachingRecord,
+  PlcPost,
+  SupervisorDirectoryEntry,
+  TeacherDirectoryEntry,
+} from './types';
 import { isSafePlcImageDataUrl, MAX_PLC_IMAGES } from './utils/pdpaImage';
 
 const app = initializeApp(firebaseConfig);
@@ -107,6 +112,7 @@ export interface UserWorkspaceProfile {
   photoURL: string;
   persona: LoginPersona;
   schoolName: string;
+  subjectGroup?: string;
   email?: string;
 }
 
@@ -161,7 +167,8 @@ export async function checkIsAuthorizedAdmin(
 
 export async function signInWithGoogleForPersona(
   persona: LoginPersona,
-  schoolName: string
+  schoolName: string,
+  subjectGroup?: string
 ): Promise<{ user: User; profile: UserWorkspaceProfile }> {
   const effectiveSchool =
     persona === 'admin' && !schoolName.trim()
@@ -170,6 +177,11 @@ export async function signInWithGoogleForPersona(
 
   if (!effectiveSchool) {
     throw new Error('SCHOOL_NAME_REQUIRED');
+  }
+
+  const cleanSubject = (subjectGroup || '').trim().slice(0, 100);
+  if ((persona === 'teacher' || persona === 'supervisor') && !cleanSubject) {
+    throw new Error('SUBJECT_GROUP_REQUIRED');
   }
 
   const result = await signInWithPopup(auth, googleProvider);
@@ -238,6 +250,15 @@ export async function signInWithGoogleForPersona(
     ? existingPhotoUrl
     : safeGooglePhotoUrl;
 
+  const existingSubjectGroup =
+    existingSnap && existingSnap.exists() && typeof existingSnap.data().subjectGroup === 'string'
+      ? (existingSnap.data().subjectGroup as string)
+      : '';
+  const effectiveSubjectGroup =
+    cleanSubject ||
+    existingSubjectGroup ||
+    (persona === 'admin' ? 'ทุกกลุ่มสาระการเรียนรู้ (นิเทศภาพรวม)' : '');
+
   try {
     if (existingSnap && existingSnap.exists()) {
       await updateDoc(userDocRef, {
@@ -245,6 +266,7 @@ export async function signInWithGoogleForPersona(
         photoURL: effectivePhotoUrl,
         persona,
         schoolName: effectiveSchool,
+        subjectGroup: effectiveSubjectGroup,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -254,6 +276,7 @@ export async function signInWithGoogleForPersona(
         photoURL: effectivePhotoUrl,
         persona,
         schoolName: effectiveSchool,
+        subjectGroup: effectiveSubjectGroup,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -278,28 +301,28 @@ export async function signInWithGoogleForPersona(
     }
   }
 
-  // Keep registered supervisor/admin directory synchronized
+  const syncedProfile: UserWorkspaceProfile = {
+    uid: user.uid,
+    displayName: safeDisplayName,
+    photoURL: effectivePhotoUrl,
+    persona,
+    schoolName: effectiveSchool,
+    subjectGroup: effectiveSubjectGroup,
+  };
+
+  // Keep registered supervisor/admin and teacher directories synchronized
   try {
-    await syncSupervisorDirectoryEntry({
-      uid: user.uid,
-      displayName: safeDisplayName,
-      photoURL: effectivePhotoUrl,
-      persona,
-      schoolName: effectiveSchool,
-    });
+    await Promise.all([
+      syncSupervisorDirectoryEntry(syncedProfile),
+      syncTeacherDirectoryEntry(syncedProfile),
+    ]);
   } catch (err) {
-    console.warn('Supervisor directory sync skipped:', err);
+    console.warn('Member directory sync skipped:', err);
   }
 
   return {
     user,
-    profile: {
-      uid: user.uid,
-      displayName: safeDisplayName,
-      photoURL: effectivePhotoUrl,
-      persona,
-      schoolName: effectiveSchool,
-    },
+    profile: syncedProfile,
   };
 }
 
@@ -328,6 +351,35 @@ export async function updateUserProfilePhoto(
   }
 }
 
+export async function updateUserSubjectGroup(
+  uid: string,
+  subjectGroup: string
+): Promise<string> {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${safeUid}`;
+  const cleanSubject = subjectGroup.trim().slice(0, 100);
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      subjectGroup: cleanSubject,
+      updatedAt: serverTimestamp(),
+    });
+    const updatedProfile = await fetchUserWorkspaceProfile(safeUid).catch(() => null);
+    if (updatedProfile) {
+      await Promise.all([
+        syncSupervisorDirectoryEntry({ ...updatedProfile, subjectGroup: cleanSubject }).catch(
+          () => undefined
+        ),
+        syncTeacherDirectoryEntry({ ...updatedProfile, subjectGroup: cleanSubject }).catch(
+          () => undefined
+        ),
+      ]);
+    }
+    return cleanSubject;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function fetchUserWorkspaceProfile(
   uid: string
 ): Promise<UserWorkspaceProfile | null> {
@@ -349,6 +401,7 @@ export async function fetchUserWorkspaceProfile(
       photoURL: (data.photoURL as string) || '',
       persona,
       schoolName: (data.schoolName as string) || '',
+      subjectGroup: typeof data.subjectGroup === 'string' ? data.subjectGroup : '',
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -741,6 +794,7 @@ export async function adminListUsers(): Promise<UserWorkspaceProfile[]> {
         photoURL: (data.photoURL as string) || '',
         persona,
         schoolName: (data.schoolName as string) || '',
+        subjectGroup: typeof data.subjectGroup === 'string' ? data.subjectGroup : '',
         email: emailByUid.get(uid) || '',
       };
     });
@@ -757,6 +811,7 @@ export async function adminSaveUserProfile(
   const path = `users/${safeUid}`;
   const docRef = doc(db, 'users', safeUid);
   const safeAdminPhotoUrl = sanitizeProfilePhotoUrl(profile.photoURL);
+  const cleanSubject = (profile.subjectGroup || '').trim().slice(0, 100);
   try {
     if (isNew) {
       await setDoc(docRef, {
@@ -765,6 +820,7 @@ export async function adminSaveUserProfile(
         photoURL: safeAdminPhotoUrl,
         persona: profile.persona,
         schoolName: profile.schoolName.trim().slice(0, 150),
+        subjectGroup: cleanSubject,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -774,6 +830,7 @@ export async function adminSaveUserProfile(
         photoURL: safeAdminPhotoUrl,
         persona: profile.persona,
         schoolName: profile.schoolName.trim().slice(0, 150),
+        subjectGroup: cleanSubject,
         updatedAt: serverTimestamp(),
       });
     }
@@ -792,12 +849,17 @@ export async function adminSaveUserProfile(
       );
     }
 
-    await syncSupervisorDirectoryEntry({
+    const syncedProfile: UserWorkspaceProfile = {
       ...profile,
       uid: safeUid,
       displayName: profile.displayName.trim().slice(0, 120),
       schoolName: profile.schoolName.trim().slice(0, 150),
-    }).catch(() => undefined);
+      subjectGroup: cleanSubject,
+    };
+    await Promise.all([
+      syncSupervisorDirectoryEntry(syncedProfile).catch(() => undefined),
+      syncTeacherDirectoryEntry(syncedProfile).catch(() => undefined),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -817,13 +879,18 @@ export async function adminUpdateUserPersona(
     const snap = await getDoc(doc(db, 'users', safeUid));
     if (snap.exists()) {
       const d = snap.data();
-      await syncSupervisorDirectoryEntry({
+      const updatedProfile: UserWorkspaceProfile = {
         uid: safeUid,
         displayName: String(d.displayName || 'ผู้ใช้งาน S-COACH'),
         photoURL: String(d.photoURL || ''),
         persona,
         schoolName: String(d.schoolName || 'S-COACH AI'),
-      }).catch(() => undefined);
+        subjectGroup: typeof d.subjectGroup === 'string' ? d.subjectGroup : '',
+      };
+      await Promise.all([
+        syncSupervisorDirectoryEntry(updatedProfile).catch(() => undefined),
+        syncTeacherDirectoryEntry(updatedProfile).catch(() => undefined),
+      ]);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -835,6 +902,7 @@ export async function adminDeleteUserProfile(uid: string): Promise<void> {
   const path = `users/${safeUid}`;
   try {
     await deleteDoc(doc(db, 'supervisors', safeUid)).catch(() => undefined);
+    await deleteDoc(doc(db, 'teachers', safeUid)).catch(() => undefined);
     await deleteDoc(doc(db, 'users', safeUid, 'private', 'contact')).catch(() => undefined);
     await deleteDoc(doc(db, 'users', safeUid));
   } catch (error) {
@@ -973,6 +1041,7 @@ export async function syncSupervisorDirectoryEntry(
       uid: safeUid,
       displayName: (profile.displayName || 'ศึกษานิเทศก์').trim().slice(0, 120),
       schoolName: (profile.schoolName || 'S-COACH AI').trim().slice(0, 150),
+      subjectGroup: (profile.subjectGroup || '').trim().slice(0, 100),
       role: profile.persona,
       updatedAt: serverTimestamp(),
     });
@@ -981,6 +1050,29 @@ export async function syncSupervisorDirectoryEntry(
 
   if (!options?.keepIfTeacher) {
     await deleteDoc(supRef).catch(() => undefined);
+  }
+}
+
+export async function syncTeacherDirectoryEntry(
+  profile: UserWorkspaceProfile,
+  options?: { keepIfSupervisor?: boolean }
+): Promise<void> {
+  const safeUid = profile.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const teacherRef = doc(db, 'teachers', safeUid);
+  if (profile.persona === 'teacher') {
+    await setDoc(teacherRef, {
+      uid: safeUid,
+      displayName: (profile.displayName || 'ครูผู้สอน').trim().slice(0, 120),
+      schoolName: (profile.schoolName || 'สถานศึกษา').trim().slice(0, 150),
+      subjectGroup: (profile.subjectGroup || '').trim().slice(0, 100),
+      role: 'teacher',
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+
+  if (!options?.keepIfSupervisor) {
+    await deleteDoc(teacherRef).catch(() => undefined);
   }
 }
 
@@ -1000,6 +1092,7 @@ export async function listRegisteredSupervisors(): Promise<SupervisorDirectoryEn
           uid: String(data.uid || d.id),
           displayName: String(data.displayName || ''),
           schoolName: String(data.schoolName || ''),
+          subjectGroup: typeof data.subjectGroup === 'string' ? data.subjectGroup : '',
           role: data.role === 'admin' ? ('admin' as const) : ('supervisor' as const),
         };
       })
@@ -1010,13 +1103,52 @@ export async function listRegisteredSupervisors(): Promise<SupervisorDirectoryEn
   }
 }
 
+export async function listRegisteredTeachers(): Promise<TeacherDirectoryEntry[]> {
+  const path = 'teachers';
+  try {
+    const q = query(
+      collection(db, 'teachers'),
+      where('role', '==', 'teacher'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || ''),
+          schoolName: String(data.schoolName || ''),
+          subjectGroup: typeof data.subjectGroup === 'string' ? data.subjectGroup : '',
+        };
+      })
+      .filter((t) => t.uid && t.displayName)
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminBackfillMemberDirectories(
+  users: UserWorkspaceProfile[]
+): Promise<void> {
+  await Promise.all(
+    users.map((u) => {
+      if (u.persona === 'supervisor' || u.persona === 'admin') {
+        return syncSupervisorDirectoryEntry(u).catch(() => undefined);
+      }
+      if (u.persona === 'teacher') {
+        return syncTeacherDirectoryEntry(u).catch(() => undefined);
+      }
+      return Promise.resolve();
+    })
+  );
+}
+
 export async function adminBackfillSupervisorDirectory(
   users: UserWorkspaceProfile[]
 ): Promise<void> {
-  const eligible = users.filter((u) => u.persona === 'supervisor' || u.persona === 'admin');
-  await Promise.all(
-    eligible.map((u) => syncSupervisorDirectoryEntry(u).catch(() => undefined))
-  );
+  return adminBackfillMemberDirectories(users);
 }
 
 function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
@@ -1024,6 +1156,7 @@ function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
     date: (rec.date || 'วันนี้').slice(0, 60),
     format: rec.format || 'สนทนาสะท้อนคิด',
     topic: (rec.topic || 'ประเด็นร่วมพัฒนา').slice(0, 300),
+    subjectGroup: rec.subjectGroup,
     sharedAgreement: rec.sharedAgreement || '',
     encouragementNote: rec.encouragementNote || '',
     appointmentDateIso: rec.appointmentDateIso,
@@ -1065,8 +1198,12 @@ function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
     supervisorUid: typeof data.supervisorUid === 'string' ? data.supervisorUid : undefined,
     supervisorName: String(data.supervisorName || ''),
     supervisorRole: data.supervisorRole === 'admin' ? 'admin' : 'supervisor',
+    teacherUid:
+      typeof data.teacherUid === 'string' && data.teacherUid ? data.teacherUid : undefined,
     teacherName: String(data.teacherName || ''),
     schoolName: String(data.schoolName || ''),
+    subjectGroup:
+      typeof p.subjectGroup === 'string' && p.subjectGroup ? p.subjectGroup : undefined,
     status: (data.status as CoachingRecord['status']) || 'นัดหมายล่วงหน้า',
     appointmentConfirmation,
     confirmedByUid:
@@ -1115,13 +1252,15 @@ export function subscribeUserCoachingAppointments(
   onError?: (err: unknown) => void
 ): () => void {
   const createdMap = new Map<string, CoachingRecord>();
-  const assignedMap = new Map<string, CoachingRecord>();
+  const assignedSupMap = new Map<string, CoachingRecord>();
+  const assignedTeacherMap = new Map<string, CoachingRecord>();
   const adminMap = new Map<string, CoachingRecord>();
 
   const emitMerged = () => {
     const merged = new Map<string, CoachingRecord>();
     for (const [k, v] of adminMap) merged.set(k, v);
-    for (const [k, v] of assignedMap) merged.set(k, v);
+    for (const [k, v] of assignedTeacherMap) merged.set(k, v);
+    for (const [k, v] of assignedSupMap) merged.set(k, v);
     for (const [k, v] of createdMap) merged.set(k, v);
     const list = Array.from(merged.values()).sort((a, b) => b.id.localeCompare(a.id));
     onUpdate(list);
@@ -1166,6 +1305,26 @@ export function subscribeUserCoachingAppointments(
       )
     );
 
+    const assignedTeacherQ = query(
+      collection(db, 'coachingAppointments'),
+      where('teacherUid', '==', uid),
+      limit(100)
+    );
+    unsubs.push(
+      onSnapshot(
+        assignedTeacherQ,
+        (snap) => {
+          assignedTeacherMap.clear();
+          snap.docs.forEach((d) => {
+            const rec = docToCoachingRecord(d.data() as Record<string, unknown>);
+            if (rec.id) assignedTeacherMap.set(rec.id, rec);
+          });
+          emitMerged();
+        },
+        (err) => onError?.(err)
+      )
+    );
+
     if (options.isSupervisor) {
       const assignedQ = query(
         collection(db, 'coachingAppointments'),
@@ -1176,10 +1335,10 @@ export function subscribeUserCoachingAppointments(
         onSnapshot(
           assignedQ,
           (snap) => {
-            assignedMap.clear();
+            assignedSupMap.clear();
             snap.docs.forEach((d) => {
               const rec = docToCoachingRecord(d.data() as Record<string, unknown>);
-              if (rec.id) assignedMap.set(rec.id, rec);
+              if (rec.id) assignedSupMap.set(rec.id, rec);
             });
             emitMerged();
           },
@@ -1204,6 +1363,9 @@ export async function saveSharedCoachingAppointment(
     throw new Error('SUPERVISOR_SELECTION_REQUIRED');
   }
   const safeSupUid = record.supervisorUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeTeacherUid = record.teacherUid
+    ? record.teacherUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
+    : '';
   const path = `coachingAppointments/${safeId}`;
   const docRef = doc(db, 'coachingAppointments', safeId);
 
@@ -1220,6 +1382,7 @@ export async function saveSharedCoachingAppointment(
     supervisorUid: safeSupUid,
     supervisorName: (record.supervisorName || 'ศึกษานิเทศก์').trim().slice(0, 120),
     supervisorRole: record.supervisorRole === 'admin' ? 'admin' : 'supervisor',
+    teacherUid: safeTeacherUid,
     teacherName: (record.teacherName || 'ครูผู้สอน').trim().slice(0, 120),
     schoolName: (record.schoolName || 'โรงเรียนในเครือข่าย').trim().slice(0, 150),
     status: record.status,

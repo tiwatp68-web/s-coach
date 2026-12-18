@@ -27,6 +27,7 @@ import {
   PRIMARY_ADMIN_EMAIL,
   signOutGoogle,
   updateUserProfilePhoto,
+  updateUserSubjectGroup,
   UserWorkspaceProfile,
 } from './firebase';
 import { processImageForPdpa } from './utils/pdpaImage';
@@ -123,6 +124,7 @@ interface AuthenticatedWorkspaceProps {
   onAdminTokenVerified: (token: string) => void;
   onClearAdminToken: () => void;
   onProfilePhotoUpdated: (photoURL: string) => void;
+  onProfileSubjectGroupUpdated: (subjectGroup: string) => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -133,6 +135,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   onAdminTokenVerified,
   onClearAdminToken,
   onProfilePhotoUpdated,
+  onProfileSubjectGroupUpdated,
   onSignOut,
 }) => {
   const displayName = userProfile.displayName || authUser.displayName || 'ผู้ใช้งาน S-COACH AI';
@@ -160,10 +163,18 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       uid: authUser.uid,
       displayName,
       schoolName: displaySchool,
+      subjectGroup: userProfile.subjectGroup,
       role: userProfile.persona as UserRole,
       isAdmin: isAdminUser,
     }),
-    [authUser.uid, displayName, displaySchool, userProfile.persona, isAdminUser]
+    [
+      authUser.uid,
+      displayName,
+      displaySchool,
+      userProfile.subjectGroup,
+      userProfile.persona,
+      isAdminUser,
+    ]
   );
 
   const {
@@ -172,6 +183,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     supervisors,
     loadingSupervisors,
     refreshSupervisors,
+    teachers,
+    loadingTeachers,
+    refreshTeachers,
     toggleMilestone,
     addGoal,
     updateGoal,
@@ -310,6 +324,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     onProfilePhotoUpdated(savedUrl);
   };
 
+  const handleUpdateSubjectGroup = async (nextSubjectGroup: string) => {
+    const savedSubject = await updateUserSubjectGroup(authUser.uid, nextSubjectGroup);
+    onProfileSubjectGroupUpdated(savedSubject);
+  };
+
   const fallbackProfile = ROLE_PROFILES[state.role];
 
   const handleNavigate = (screen: ScreenId) => {
@@ -412,10 +431,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             state={state}
             currentUserName={displayName}
             currentUserUid={authUser.uid}
+            currentUserSubjectGroup={userProfile.subjectGroup}
             isAdminUser={isAdminUser}
             supervisors={supervisors}
             loadingSupervisors={loadingSupervisors}
             onRefreshSupervisors={refreshSupervisors}
+            teachers={teachers}
+            loadingTeachers={loadingTeachers}
+            onRefreshTeachers={refreshTeachers}
             onAddCoaching={addCoachingRecord}
             onUpdateCoaching={updateCoachingRecord}
             onDeleteCoaching={deleteCoachingRecord}
@@ -471,11 +494,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               email: authUser.email || '',
               photoURL: displayAvatar,
               schoolName: displaySchool,
+              subjectGroup: userProfile.subjectGroup,
               roleLabel: fallbackProfile.title,
             }}
             hasCustomPhoto={Boolean(userProfile.photoURL?.startsWith('data:image/'))}
             onUploadProfilePhoto={handleUploadProfilePhoto}
             onResetProfilePhoto={authUser.photoURL ? handleResetProfilePhoto : undefined}
+            onUpdateSubjectGroup={handleUpdateSubjectGroup}
             onNavigate={handleNavigate}
             onToggleSavePlc={toggleSavePlcPost}
             onDeletePlcPost={deletePlcPost}
@@ -1012,6 +1037,9 @@ function ScoachAuthGate() {
       onClearAdminToken={handleClearAdminToken}
       onProfilePhotoUpdated={(nextPhotoUrl) =>
         setUserProfile((prev) => (prev ? { ...prev, photoURL: nextPhotoUrl } : prev))
+      }
+      onProfileSubjectGroupUpdated={(nextSubjectGroup) =>
+        setUserProfile((prev) => (prev ? { ...prev, subjectGroup: nextSubjectGroup } : prev))
       }
       onSignOut={handleSignOut}
     />

@@ -18,8 +18,14 @@ import {
   Loader2,
   RotateCcw,
   Check,
+  BookMarked,
 } from 'lucide-react';
-import { ScoachState, ScreenId } from '../types';
+import {
+  ScoachState,
+  ScreenId,
+  SUBJECT_GROUPS,
+  SUPERVISOR_ALL_SUBJECT_GROUP,
+} from '../types';
 
 interface ProfileScreenProps {
   state: ScoachState;
@@ -29,11 +35,13 @@ interface ProfileScreenProps {
     email: string;
     photoURL: string;
     schoolName: string;
+    subjectGroup?: string;
     roleLabel: string;
   };
   hasCustomPhoto?: boolean;
   onUploadProfilePhoto: (file: File) => Promise<void>;
   onResetProfilePhoto?: () => Promise<void>;
+  onUpdateSubjectGroup?: (subjectGroup: string) => Promise<void>;
   onNavigate: (screen: ScreenId) => void;
   onToggleSavePlc: (postId: string) => void;
   onDeletePlcPost?: (postId: string) => Promise<void> | void;
@@ -48,6 +56,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   hasCustomPhoto = false,
   onUploadProfilePhoto,
   onResetProfilePhoto,
+  onUpdateSubjectGroup,
   onNavigate,
   onToggleSavePlc,
   onDeletePlcPost,
@@ -58,9 +67,30 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoSaved, setPhotoSaved] = useState(false);
+  const [subjectDraft, setSubjectDraft] = useState(userInfo.subjectGroup || '');
+  const [savingSubject, setSavingSubject] = useState(false);
+  const [subjectSaved, setSubjectSaved] = useState(false);
+  const [subjectError, setSubjectError] = useState<string | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [confirmDeletePostTitle, setConfirmDeletePostTitle] = useState<string>('');
   const [deletingPost, setDeletingPost] = useState(false);
+
+  const handleSaveSubjectGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateSubjectGroup || !subjectDraft.trim() || savingSubject) return;
+    setSubjectError(null);
+    setSubjectSaved(false);
+    setSavingSubject(true);
+    try {
+      await onUpdateSubjectGroup(subjectDraft.trim());
+      setSubjectSaved(true);
+      setTimeout(() => setSubjectSaved(false), 3000);
+    } catch (err) {
+      setSubjectError(err instanceof Error ? err.message : 'ไม่สามารถบันทึกกลุ่มสาระฯ ได้');
+    } finally {
+      setSavingSubject(false);
+    }
+  };
 
   const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -154,6 +184,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   <Building2 className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{userInfo.schoolName}</span>
                 </span>
+                {userInfo.subjectGroup && (
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <BookMarked className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{userInfo.subjectGroup}</span>
+                  </span>
+                )}
                 {userInfo.email && (
                   <span className="flex items-center gap-1.5 min-w-0">
                     <Mail className="w-3.5 h-3.5 shrink-0" />
@@ -263,6 +299,60 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             <p className="mt-0.5 font-semibold text-slate-900 truncate">
               {userInfo.email || 'ยืนยันผ่านบัญชี Google'}
             </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-100 sm:col-span-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-sky-800 flex items-center gap-1.5">
+                  <BookMarked className="w-3.5 h-3.5 text-sky-600" />
+                  กลุ่มสาระการเรียนรู้ (ใช้จับคู่นัดหมาย Coaching)
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  ช่วยให้ครูเลือกศึกษานิเทศก์ได้ตรงตามกลุ่มสาระฯ และช่วยให้ ศน. เห็นความเชี่ยวชาญของครู
+                </p>
+              </div>
+              {subjectSaved && (
+                <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1 shrink-0">
+                  <Check className="w-3.5 h-3.5" />
+                  บันทึกกลุ่มสาระฯ แล้ว
+                </span>
+              )}
+            </div>
+            {onUpdateSubjectGroup ? (
+              <form onSubmit={handleSaveSubjectGroup} className="mt-2.5 flex flex-col sm:flex-row gap-2">
+                <select
+                  required
+                  value={subjectDraft}
+                  onChange={(e) => setSubjectDraft(e.target.value)}
+                  className="flex-1 min-h-[42px] px-3 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm text-slate-900"
+                >
+                  <option value="">-- เลือกกลุ่มสาระการเรียนรู้ --</option>
+                  {state.role !== 'teacher' && (
+                    <option value={SUPERVISOR_ALL_SUBJECT_GROUP}>
+                      {SUPERVISOR_ALL_SUBJECT_GROUP}
+                    </option>
+                  )}
+                  {SUBJECT_GROUPS.map((sg) => (
+                    <option key={sg} value={sg}>
+                      {sg}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={!subjectDraft || savingSubject}
+                  className="min-h-[42px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {savingSubject && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  บันทึกกลุ่มสาระฯ
+                </button>
+              </form>
+            ) : (
+              <p className="mt-1 font-semibold text-slate-900">
+                {userInfo.subjectGroup || 'ยังไม่ระบุกลุ่มสาระการเรียนรู้'}
+              </p>
+            )}
+            {subjectError && <p className="mt-1.5 text-xs text-red-600">{subjectError}</p>}
           </div>
         </div>
 

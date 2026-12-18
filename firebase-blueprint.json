@@ -34,6 +34,11 @@
           "minLength": 1,
           "maxLength": 150
         },
+        "subjectGroup": {
+          "type": "string",
+          "description": "Subject group / learning area selected by teacher or supervisor",
+          "maxLength": 100
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -295,9 +300,49 @@
           "minLength": 1,
           "maxLength": 150
         },
+        "subjectGroup": {
+          "type": "string",
+          "maxLength": 100
+        },
         "role": {
           "type": "string",
           "enum": ["supervisor", "admin"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "schoolName", "role", "updatedAt"]
+    },
+    "TeacherDirectoryEntry": {
+      "title": "TeacherDirectoryEntry",
+      "description": "Public-safe directory of registered teachers in S-COACH AI available for supervisor coaching schedules.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "subjectGroup": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["teacher"]
         },
         "updatedAt": {
           "type": "string",
@@ -337,6 +382,10 @@
         "supervisorRole": {
           "type": "string",
           "enum": ["supervisor", "admin"]
+        },
+        "teacherUid": {
+          "type": "string",
+          "maxLength": 128
         },
         "teacherName": {
           "type": "string",
@@ -466,13 +515,17 @@
       "schema": { "$ref": "#/entities/SupervisorDirectoryEntry" },
       "description": "Directory of registered S-COACH supervisors and admins eligible to receive and confirm coaching appointments."
     },
+    "/teachers/{teacherUid}": {
+      "schema": { "$ref": "#/entities/TeacherDirectoryEntry" },
+      "description": "Directory of registered S-COACH teachers selectable by supervisors for coaching schedules."
+    },
     "/coachingAppointments/{appointmentId}": {
       "schema": { "$ref": "#/entities/CoachingAppointment" },
-      "description": "Routed coaching appointments shared between creator and assigned registered supervisor."
+      "description": "Routed coaching appointments shared between creator, assigned teacher, and assigned registered supervisor."
     },
     "/coachingAppointments/{appointmentId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/CoachingAppointmentChunk" },
-      "description": "Shared binary attachment chunks accessible by the appointment creator, assigned supervisor, and admins."
+      "description": "Shared binary attachment chunks accessible by the appointment creator, assigned teacher, assigned supervisor, and admins."
     }
   }
 }

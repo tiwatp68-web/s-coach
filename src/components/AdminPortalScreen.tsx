@@ -41,7 +41,7 @@ import {
   loadSharedPlcPosts,
   saveUserPersonalRecord,
 } from '../firebase';
-import { PlcPost } from '../types';
+import { PlcPost, SUBJECT_GROUPS, SUPERVISOR_ALL_SUBJECT_GROUP } from '../types';
 
 type AdminTab = 'users' | 'records' | 'plc' | 'admins';
 
@@ -144,6 +144,7 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
   const [userNameInput, setUserNameInput] = useState('');
   const [userEmailInput, setUserEmailInput] = useState('');
   const [userSchoolInput, setUserSchoolInput] = useState('');
+  const [userSubjectInput, setUserSubjectInput] = useState('');
   const [userPersonaInput, setUserPersonaInput] = useState<LoginPersona>('teacher');
   const [switchingUid, setSwitchingUid] = useState<string | null>(null);
 
@@ -279,6 +280,7 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
     setUserNameInput('');
     setUserEmailInput('');
     setUserSchoolInput('');
+    setUserSubjectInput('');
     setUserPersonaInput('teacher');
     setShowUserForm(true);
   };
@@ -289,6 +291,7 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
     setUserNameInput(u.displayName);
     setUserEmailInput(u.email || '');
     setUserSchoolInput(u.schoolName);
+    setUserSubjectInput(u.subjectGroup || '');
     setUserPersonaInput(u.persona);
     setShowUserForm(true);
   };
@@ -301,6 +304,7 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
         uid: userUidInput.trim(),
         displayName: userNameInput.trim(),
         schoolName: userSchoolInput.trim(),
+        subjectGroup: userSubjectInput.trim(),
         persona: userPersonaInput,
         email: userEmailInput.trim().toLowerCase(),
         photoURL: editingUserUid ? userNameMap.get(editingUserUid)?.photoURL || '' : '',
@@ -844,7 +848,7 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
                     className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     โรงเรียน / หน่วยงาน *
                   </label>
@@ -856,6 +860,28 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
                     placeholder="เช่น โรงเรียนบ้านโนนสะอาด"
                     className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    กลุ่มสาระการเรียนรู้
+                  </label>
+                  <select
+                    value={userSubjectInput}
+                    onChange={(e) => setUserSubjectInput(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs"
+                  >
+                    <option value="">-- ยังไม่ระบุ --</option>
+                    {userPersonaInput !== 'teacher' && (
+                      <option value={SUPERVISOR_ALL_SUBJECT_GROUP}>
+                        {SUPERVISOR_ALL_SUBJECT_GROUP}
+                      </option>
+                    )}
+                    {SUBJECT_GROUPS.map((sg) => (
+                      <option key={sg} value={sg}>
+                        {sg}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
               <div className="flex justify-end gap-2">
@@ -930,7 +956,10 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
                             {u.email ? u.email : 'ยังไม่ได้บันทึกอีเมลบัญชี'}
                           </span>
                         </p>
-                        <p className="text-xs text-slate-500 truncate">{u.schoolName}</p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {u.schoolName}
+                          {u.subjectGroup ? ` · กลุ่มสาระฯ ${u.subjectGroup}` : ''}
+                        </p>
                         <p className="text-[11px] text-slate-400 font-mono truncate">UID: {u.uid}</p>
                       </div>
                     </div>

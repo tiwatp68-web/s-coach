@@ -1,5 +1,19 @@
 export type UserRole = 'teacher' | 'supervisor' | 'director' | 'admin';
 
+export const SUBJECT_GROUPS = [
+  'ภาษาไทย',
+  'คณิตศาสตร์',
+  'วิทยาศาสตร์และเทคโนโลยี',
+  'สังคมศึกษา ศาสนา และวัฒนธรรม',
+  'สุขศึกษาและพลศึกษา',
+  'ศิลปะ',
+  'การงานอาชีพ',
+  'ภาษาต่างประเทศ',
+  'ปฐมวัย / กิจกรรมพัฒนาผู้เรียน / อื่นๆ',
+] as const;
+
+export const SUPERVISOR_ALL_SUBJECT_GROUP = 'ทุกกลุ่มสาระการเรียนรู้ (นิเทศภาพรวม)';
+
 export type ScreenId =
   | 'dashboard'
   | 'supervision_plan'
@@ -65,7 +79,15 @@ export interface SupervisorDirectoryEntry {
   uid: string;
   displayName: string;
   schoolName: string;
+  subjectGroup?: string;
   role: 'supervisor' | 'admin';
+}
+
+export interface TeacherDirectoryEntry {
+  uid: string;
+  displayName: string;
+  schoolName: string;
+  subjectGroup?: string;
 }
 
 export interface CoachingRecord {
@@ -74,11 +96,13 @@ export interface CoachingRecord {
   date: string;
   appointmentTime?: string;
   appointmentDateIso?: string;
+  teacherUid?: string;
   teacherName: string;
   schoolName: string;
   supervisorUid?: string;
   supervisorName: string;
   supervisorRole?: 'supervisor' | 'admin';
+  subjectGroup?: string;
   format: 'เยี่ยมชั้นเรียนกัลยาณมิตร' | 'สนทนาสะท้อนคิด' | 'Co-teaching' | 'นัดหมายออนไลน์';
   topic: string;
   sharedAgreement: string;

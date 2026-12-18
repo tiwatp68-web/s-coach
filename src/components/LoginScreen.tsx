@@ -8,9 +8,10 @@ import {
   Loader2,
   Building2,
   Shield,
+  BookMarked,
 } from 'lucide-react';
 import { LoginPersona, signInWithGoogleForPersona, UserWorkspaceProfile } from '../firebase';
-import { CLASSROOM_BANNER } from '../data/initialState';
+import { SUBJECT_GROUPS, SUPERVISOR_ALL_SUBJECT_GROUP } from '../types';
 import { User } from 'firebase/auth';
 import { AdminCredentialGate } from './AdminCredentialGate';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -26,6 +27,7 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [selectedPersona, setSelectedPersona] = useState<LoginPersona>('teacher');
   const [schoolName, setSchoolName] = useState('');
+  const [subjectGroup, setSubjectGroup] = useState('');
   const [verifiedAdminToken, setVerifiedAdminToken] = useState<string | null>(null);
   const [verifiedAdminUsername, setVerifiedAdminUsername] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -38,6 +40,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
       setError('กรุณากรอกชื่อโรงเรียน หรือหน่วยงานของคุณก่อนเข้าสู่ระบบด้วยบัญชี Google');
       return;
     }
+    if (selectedPersona !== 'admin' && !subjectGroup.trim()) {
+      setError('กรุณาเลือกกลุ่มสาระการเรียนรู้ของคุณก่อนเข้าสู่ระบบด้วยบัญชี Google');
+      return;
+    }
     if (selectedPersona === 'admin' && !verifiedAdminToken) {
       setError('กรุณายืนยัน Username และรหัสผ่านผู้ดูแลระบบก่อนเข้าสู่ระบบ');
       return;
@@ -47,13 +53,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     try {
       const { user, profile } = await signInWithGoogleForPersona(
         selectedPersona,
-        trimmedSchool
+        trimmedSchool,
+        subjectGroup
       );
       onLoginSuccess(user, profile, selectedPersona === 'admin' ? verifiedAdminToken : null);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : '';
       if (message.includes('SCHOOL_NAME_REQUIRED')) {
         setError('กรุณากรอกชื่อโรงเรียน หรือหน่วยงานของคุณก่อนเข้าสู่ระบบ');
+      } else if (message.includes('SUBJECT_GROUP_REQUIRED')) {
+        setError('กรุณาเลือกกลุ่มสาระการเรียนรู้ของคุณก่อนเข้าสู่ระบบ');
       } else if (message.includes('NOT_AUTHORIZED_ADMIN')) {
         setError(
           'บัญชี Google นี้ยังไม่ได้รับสิทธิ์เป็นผู้ดูแลระบบ (Admin) กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลหลัก หรือให้แอดมินเพิ่มอีเมลของคุณในระบบแอดมินก่อน'
@@ -117,46 +126,87 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           <div>
             <p className="text-xs font-semibold text-sky-700">เข้าสู่ระบบแพลตฟอร์ม</p>
             <h2 className="mt-1 text-xl sm:text-2xl font-bold text-slate-900">
-              กรอกชื่อโรงเรียนและเลือกบทบาทของคุณ
+              กรอกโรงเรียน เลือกกลุ่มสาระฯ และบทบาทของคุณ
             </h2>
             <p className="mt-1 text-sm text-slate-600">
-              เมื่อเข้าสู่ระบบครั้งแรก พื้นที่บันทึกส่วนตัวของคุณจะเริ่มจากค่าว่างใหม่ทั้งหมด ส่วนชุมชน PLC ที่แบ่งปันไว้จะพร้อมใช้งานตามปกติ
+              ระบุกลุ่มสาระการเรียนรู้ก่อนเข้าสู่ระบบ เพื่อช่วยจับคู่นัดหมาย Coaching ระหว่างครูและศึกษานิเทศก์ได้ตรงตามวิชา
             </p>
           </div>
 
-          {/* School / Organization Name Input */}
-          <div className="mt-5">
-            <label
-              htmlFor="login-school-name"
-              className="block text-xs font-semibold text-slate-800 mb-1.5"
-            >
-              ชื่อโรงเรียน / หน่วยงาน{' '}
-              {selectedPersona === 'admin' ? (
-                <span className="text-slate-400 font-normal">(ไม่บังคับสำหรับแอดมิน)</span>
-              ) : (
-                <span className="text-red-600">*</span>
-              )}
-            </label>
-            <div className="relative">
-              <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="login-school-name"
-                type="text"
-                required={selectedPersona !== 'admin'}
-                value={schoolName}
-                onChange={(e) => {
-                  setSchoolName(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder={
-                  selectedPersona === 'teacher'
-                    ? 'เช่น โรงเรียนบ้านโนนสะอาด'
-                    : selectedPersona === 'supervisor'
-                      ? 'เช่น สพป. พิษณุโลก เขต 1'
-                      : 'ศูนย์บริหารจัดการระบบ S-COACH AI'
-                }
-                className="w-full min-h-[48px] pl-10 pr-4 rounded-2xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-              />
+          {/* School & Subject Group Inputs */}
+          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="login-school-name"
+                className="block text-xs font-semibold text-slate-800 mb-1.5"
+              >
+                ชื่อโรงเรียน / หน่วยงาน{' '}
+                {selectedPersona === 'admin' ? (
+                  <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                ) : (
+                  <span className="text-red-600">*</span>
+                )}
+              </label>
+              <div className="relative">
+                <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="login-school-name"
+                  type="text"
+                  required={selectedPersona !== 'admin'}
+                  value={schoolName}
+                  onChange={(e) => {
+                    setSchoolName(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder={
+                    selectedPersona === 'teacher'
+                      ? 'เช่น โรงเรียนบ้านโนนสะอาด'
+                      : selectedPersona === 'supervisor'
+                        ? 'เช่น สพป. พิษณุโลก เขต 1'
+                        : 'ศูนย์บริหารจัดการระบบ S-COACH AI'
+                  }
+                  className="w-full min-h-[48px] pl-10 pr-4 rounded-2xl border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="login-subject-group"
+                className="block text-xs font-semibold text-slate-800 mb-1.5"
+              >
+                กลุ่มสาระการเรียนรู้{' '}
+                {selectedPersona === 'admin' ? (
+                  <span className="text-slate-400 font-normal">(ไม่บังคับ)</span>
+                ) : (
+                  <span className="text-red-600">*</span>
+                )}
+              </label>
+              <div className="relative">
+                <BookMarked className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  id="login-subject-group"
+                  required={selectedPersona !== 'admin'}
+                  value={subjectGroup}
+                  onChange={(e) => {
+                    setSubjectGroup(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  className="w-full min-h-[48px] pl-10 pr-3 rounded-2xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                >
+                  <option value="">-- เลือกกลุ่มสาระการเรียนรู้ --</option>
+                  {selectedPersona !== 'teacher' && (
+                    <option value={SUPERVISOR_ALL_SUBJECT_GROUP}>
+                      {SUPERVISOR_ALL_SUBJECT_GROUP}
+                    </option>
+                  )}
+                  {SUBJECT_GROUPS.map((sg) => (
+                    <option key={sg} value={sg}>
+                      {sg}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -167,7 +217,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               type="button"
               role="radio"
               aria-checked={selectedPersona === 'teacher'}
-              onClick={() => setSelectedPersona('teacher')}
+              onClick={() => {
+                setSelectedPersona('teacher');
+                if (subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP) {
+                  setSubjectGroup('');
+                }
+              }}
               className={`w-full min-h-[84px] p-4 rounded-2xl border text-left transition-all flex items-start gap-3.5 ${
                 selectedPersona === 'teacher'
                   ? 'bg-sky-50/80 border-sky-600 ring-2 ring-sky-600/15'

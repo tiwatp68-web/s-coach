@@ -85,7 +85,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'persona', 'schoolName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'persona', 'schoolName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'persona', 'schoolName', 'subjectGroup', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -96,6 +96,7 @@ service cloud.firestore {
           (data.persona == 'admin' && isAdmin())
         )
         && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && (!('subjectGroup' in data) || (data.subjectGroup is string && data.subjectGroup.size() <= 100))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -161,12 +162,25 @@ service cloud.firestore {
 
     function isValidSupervisorDirectoryEntry(data, supUid) {
       return data.keys().hasAll(['uid', 'displayName', 'schoolName', 'role', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'schoolName', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'schoolName', 'subjectGroup', 'role', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == supUid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && (!('subjectGroup' in data) || (data.subjectGroup is string && data.subjectGroup.size() <= 100))
         && data.role in ['supervisor', 'admin']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherDirectoryEntry(data, teacherUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'schoolName', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'schoolName', 'subjectGroup', 'role', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == teacherUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && (!('subjectGroup' in data) || (data.subjectGroup is string && data.subjectGroup.size() <= 100))
+        && data.role == 'teacher'
         && data.updatedAt is timestamp;
     }
 
@@ -178,7 +192,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'createdByUid', 'supervisorUid', 'supervisorName', 'supervisorRole',
-          'teacherName', 'schoolName', 'status', 'appointmentConfirmation',
+          'teacherUid', 'teacherName', 'schoolName', 'status', 'appointmentConfirmation',
           'confirmedByUid', 'confirmedByName', 'payload', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -187,6 +201,7 @@ service cloud.firestore {
         && isValidId(data.supervisorUid)
         && data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 120
         && data.supervisorRole in ['supervisor', 'admin']
+        && (!('teacherUid' in data) || (data.teacherUid is string && data.teacherUid.size() <= 128))
         && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
         && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
         && data.status in ['บันทึกแล้ว', 'นัดหมายล่วงหน้า', 'ดำเนินการแล้ว', 'ติดตามผลแล้ว']
@@ -220,7 +235,9 @@ service cloud.firestore {
         isAdmin() || (
           exists(/databases/$(database)/documents/coachingAppointments/$(appointmentId)) && (
             get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data.createdByUid == request.auth.uid ||
-            get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data.supervisorUid == request.auth.uid
+            get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data.supervisorUid == request.auth.uid ||
+            ('teacherUid' in get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data &&
+              get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data.teacherUid == request.auth.uid)
           )
         )
       );
@@ -276,7 +293,7 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'persona', 'schoolName', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'persona', 'schoolName', 'subjectGroup', 'updatedAt']);
 
       allow delete: if isValidId(userId) && isAdmin();
 
@@ -404,17 +421,60 @@ service cloud.firestore {
           )
         )
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'role', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'subjectGroup', 'role', 'updatedAt']);
 
       allow delete: if isValidId(supervisorUid) && (isOwner(supervisorUid) || isAdmin());
+    }
+
+    match /teachers/{teacherUid} {
+      allow get: if isValidId(teacherUid) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.role == 'teacher';
+
+      allow create: if isValidId(teacherUid)
+        && isSignedIn()
+        && isValidTeacherDirectoryEntry(incoming(), teacherUid)
+        && (
+          isAdmin() || (
+            isOwner(teacherUid) &&
+            exists(/databases/$(database)/documents/users/$(teacherUid)) &&
+            get(/databases/$(database)/documents/users/$(teacherUid)).data.persona == 'teacher'
+          )
+        )
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(teacherUid)
+        && isSignedIn()
+        && isValidTeacherDirectoryEntry(incoming(), teacherUid)
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() || (
+            isOwner(teacherUid) &&
+            exists(/databases/$(database)/documents/users/$(teacherUid)) &&
+            get(/databases/$(database)/documents/users/$(teacherUid)).data.persona == 'teacher'
+          )
+        )
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'subjectGroup', 'role', 'updatedAt']);
+
+      allow delete: if isValidId(teacherUid) && (isOwner(teacherUid) || isAdmin());
     }
 
     match /coachingAppointments/{appointmentId} {
       allow get: if isValidId(appointmentId)
         && isSignedIn()
-        && (existing().createdByUid == request.auth.uid || existing().supervisorUid == request.auth.uid || isAdmin());
+        && (
+          existing().createdByUid == request.auth.uid ||
+          existing().supervisorUid == request.auth.uid ||
+          ('teacherUid' in existing() && existing().teacherUid == request.auth.uid) ||
+          isAdmin()
+        );
       allow list: if isSignedIn()
-        && (resource.data.createdByUid == request.auth.uid || resource.data.supervisorUid == request.auth.uid || isAdmin());
+        && (
+          resource.data.createdByUid == request.auth.uid ||
+          resource.data.supervisorUid == request.auth.uid ||
+          resource.data.teacherUid == request.auth.uid ||
+          isAdmin()
+        );
 
       allow create: if isValidId(appointmentId)
         && isSignedIn()
@@ -453,7 +513,7 @@ service cloud.firestore {
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherName', 'schoolName',
+              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherUid', 'teacherName', 'schoolName',
               'status', 'appointmentConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
             ])
           ) ||
@@ -476,7 +536,7 @@ service cloud.firestore {
           (
             existing().createdByUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherName', 'schoolName',
+              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherUid', 'teacherName', 'schoolName',
               'status', 'appointmentConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
             ]) &&
             (
@@ -500,6 +560,21 @@ service cloud.firestore {
                 incoming().confirmedByName.size() >= 1
               )
             )
+          ) ||
+          (
+            'teacherUid' in existing() &&
+            existing().teacherUid == request.auth.uid &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisorName == existing().supervisorName &&
+            incoming().supervisorRole == existing().supervisorRole &&
+            incoming().teacherName == existing().teacherName &&
+            incoming().schoolName == existing().schoolName &&
+            incoming().appointmentConfirmation == existing().appointmentConfirmation &&
+            incoming().confirmedByUid == existing().confirmedByUid &&
+            incoming().confirmedByName == existing().confirmedByName &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'payload', 'updatedAt'
+            ])
           )
         );
 

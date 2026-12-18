@@ -13,6 +13,7 @@ import {
   PrivacyConsentSettings,
   TeacherSummaryForSupervisor,
   SupervisorDirectoryEntry,
+  TeacherDirectoryEntry,
 } from '../types';
 import {
   SHARED_PLC_POSTS,
@@ -33,7 +34,9 @@ import {
   saveUserFileChunks,
   loadUserFileAsBlobUrl,
   syncSupervisorDirectoryEntry,
+  syncTeacherDirectoryEntry,
   listRegisteredSupervisors,
+  listRegisteredTeachers,
   subscribeUserCoachingAppointments,
   saveSharedCoachingAppointment,
   saveAppointmentFileChunks,
@@ -119,6 +122,7 @@ export interface StoreUserContext {
   uid: string;
   displayName: string;
   schoolName: string;
+  subjectGroup?: string;
   role: UserRole;
   isAdmin?: boolean;
 }
@@ -130,6 +134,8 @@ export function useCoachStore(userContext: StoreUserContext | null) {
   const [loadingRecords, setLoadingRecords] = useState(false);
   const [supervisors, setSupervisors] = useState<SupervisorDirectoryEntry[]>([]);
   const [loadingSupervisors, setLoadingSupervisors] = useState(false);
+  const [teachers, setTeachers] = useState<TeacherDirectoryEntry[]>([]);
+  const [loadingTeachers, setLoadingTeachers] = useState(false);
   const latestStateRef = useRef<ScoachState>(state);
   latestStateRef.current = state;
   const legacyCoachingRef = useRef<CoachingRecord[]>([]);
@@ -147,7 +153,19 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     }
   }, []);
 
-  // Sync user context, load personal records + supervisor directory, and subscribe to routed coaching appointments
+  const refreshTeachers = useCallback(async () => {
+    setLoadingTeachers(true);
+    try {
+      const list = await listRegisteredTeachers();
+      setTeachers(list);
+    } catch (err) {
+      console.error('Failed to load teachers directory:', err);
+    } finally {
+      setLoadingTeachers(false);
+    }
+  }, []);
+
+  // Sync user context, load personal records + supervisor/teacher directories, and subscribe to routed coaching appointments
   useEffect(() => {
     if (!userContext) return;
     let active = true;
@@ -163,23 +181,42 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     legacyCoachingRef.current = [];
     routedCoachingRef.current = [];
 
-    const ensureDirectorySync =
-      userContext.role === 'supervisor' || userContext.role === 'admin' || userContext.isAdmin
-        ? syncSupervisorDirectoryEntry(
-            {
-              uid: userContext.uid,
-              displayName: userContext.displayName,
-              photoURL: '',
-              persona: userContext.isAdmin ? 'admin' : 'supervisor',
-              schoolName: userContext.schoolName,
-            },
-            { keepIfTeacher: true }
-          ).catch(() => undefined)
-        : Promise.resolve();
+    const syncPromises: Array<Promise<unknown>> = [];
+    if (userContext.role === 'supervisor' || userContext.role === 'admin' || userContext.isAdmin) {
+      syncPromises.push(
+        syncSupervisorDirectoryEntry(
+          {
+            uid: userContext.uid,
+            displayName: userContext.displayName,
+            photoURL: '',
+            persona: userContext.isAdmin ? 'admin' : 'supervisor',
+            schoolName: userContext.schoolName,
+            subjectGroup: userContext.subjectGroup || '',
+          },
+          { keepIfTeacher: true }
+        ).catch(() => undefined)
+      );
+    }
+    if (userContext.role === 'teacher') {
+      syncPromises.push(
+        syncTeacherDirectoryEntry(
+          {
+            uid: userContext.uid,
+            displayName: userContext.displayName,
+            photoURL: '',
+            persona: 'teacher',
+            schoolName: userContext.schoolName,
+            subjectGroup: userContext.subjectGroup || '',
+          },
+          { keepIfSupervisor: true }
+        ).catch(() => undefined)
+      );
+    }
 
-    ensureDirectorySync.then(() => {
+    Promise.all(syncPromises).then(() => {
       if (active) {
         refreshSupervisors();
+        refreshTeachers();
       }
     });
 
@@ -322,9 +359,11 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     userContext?.uid,
     userContext?.schoolName,
     userContext?.displayName,
+    userContext?.subjectGroup,
     userContext?.role,
     userContext?.isAdmin,
     refreshSupervisors,
+    refreshTeachers,
   ]);
 
   const appendAccessLog = useCallback(
@@ -656,6 +695,7 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     async (record: Omit<CoachingRecord, 'id'>, chunkedFile?: File): Promise<void> => {
       const coachId = `coach_${Date.now()}`;
       const selectedSup = supervisors.find((s) => s.uid === record.supervisorUid);
+      const selectedTeacher = teachers.find((t) => t.uid === record.teacherUid);
       const isSupOrAdmin = Boolean(
         userContext?.isAdmin ||
           (selectedSup &&
@@ -669,10 +709,23 @@ export function useCoachStore(userContext: StoreUserContext | null) {
           ? Math.max(1, Math.ceil(chunkedFile.size / PORTFOLIO_CHUNK_RAW_BYTES))
           : undefined;
 
+      const resolvedTeacherUid =
+        selectedTeacher?.uid ||
+        record.teacherUid ||
+        (userContext?.role === 'teacher' ? userContext.uid : undefined);
+
       const newRecord: CoachingRecord = {
         ...record,
         id: coachId,
         createdByUid: userContext?.uid,
+        teacherUid: resolvedTeacherUid,
+        teacherName: selectedTeacher?.displayName || record.teacherName,
+        schoolName: selectedTeacher?.schoolName || record.schoolName,
+        subjectGroup:
+          record.subjectGroup ||
+          selectedTeacher?.subjectGroup ||
+          selectedSup?.subjectGroup ||
+          userContext?.subjectGroup,
         supervisorUid: selectedSup?.uid || record.supervisorUid,
         supervisorName: selectedSup?.displayName || record.supervisorName,
         supervisorRole: selectedSup?.role || record.supervisorRole || 'supervisor',
@@ -717,13 +770,22 @@ export function useCoachStore(userContext: StoreUserContext | null) {
           supervisedTeachers: deriveSupervisedTeachers(coachingRecords),
           accessLogs: appendAccessLog(
             prev,
-            `${record.status === 'นัดหมายล่วงหน้า' ? 'นัดหมายล่วงหน้า Coaching' : 'บันทึกกิจกรรม Coaching'}: ${record.topic} (ส่งถึง ${newRecord.supervisorName})`,
+            `${record.status === 'นัดหมายล่วงหน้า' ? 'นัดหมายล่วงหน้า Coaching' : 'บันทึกกิจกรรม Coaching'}: ${record.topic} (ครู: ${newRecord.teacherName} · ศน.: ${newRecord.supervisorName})`,
             'สนับสนุนและสะท้อนคิดร่วมกับครู'
           ),
         };
       });
     },
-    [appendAccessLog, supervisors, userContext?.displayName, userContext?.isAdmin, userContext?.role, userContext?.uid]
+    [
+      appendAccessLog,
+      supervisors,
+      teachers,
+      userContext?.displayName,
+      userContext?.isAdmin,
+      userContext?.role,
+      userContext?.subjectGroup,
+      userContext?.uid,
+    ]
   );
 
   const updateCoachingRecord = useCallback(
@@ -738,6 +800,8 @@ export function useCoachStore(userContext: StoreUserContext | null) {
 
       const targetSupUid = updates.supervisorUid ?? existingRec.supervisorUid;
       const selectedSup = supervisors.find((s) => s.uid === targetSupUid);
+      const targetTeacherUid = updates.teacherUid ?? existingRec.teacherUid;
+      const selectedTeacher = teachers.find((t) => t.uid === targetTeacherUid);
       const isChangingSupervisor = Boolean(
         updates.supervisorUid && updates.supervisorUid !== existingRec.supervisorUid
       );
@@ -789,6 +853,13 @@ export function useCoachStore(userContext: StoreUserContext | null) {
       const merged: CoachingRecord = {
         ...existingRec,
         ...updates,
+        ...(selectedTeacher
+          ? {
+              teacherUid: selectedTeacher.uid,
+              teacherName: selectedTeacher.displayName,
+              schoolName: selectedTeacher.schoolName,
+            }
+          : {}),
         ...(selectedSup
           ? {
               supervisorUid: selectedSup.uid,
@@ -870,7 +941,7 @@ export function useCoachStore(userContext: StoreUserContext | null) {
         };
       });
     },
-    [appendAccessLog, supervisors, userContext?.displayName, userContext?.isAdmin, userContext?.role, userContext?.uid]
+    [appendAccessLog, supervisors, teachers, userContext?.displayName, userContext?.isAdmin, userContext?.role, userContext?.uid]
   );
 
   const deleteCoachingRecord = useCallback(
@@ -1534,6 +1605,9 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     supervisors,
     loadingSupervisors,
     refreshSupervisors,
+    teachers,
+    loadingTeachers,
+    refreshTeachers,
     setRole,
     toggleMilestone,
     addGoal,

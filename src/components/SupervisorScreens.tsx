@@ -24,12 +24,16 @@ import {
   Bell,
   XCircle,
   Lock,
+  BookMarked,
 } from 'lucide-react';
 import {
   ScoachState,
   SupervisionPlan,
   CoachingRecord,
   SupervisorDirectoryEntry,
+  TeacherDirectoryEntry,
+  SUBJECT_GROUPS,
+  SUPERVISOR_ALL_SUBJECT_GROUP,
 } from '../types';
 import { processImageForPdpa } from '../utils/pdpaImage';
 import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
@@ -597,10 +601,14 @@ export const CoachingRecordScreen: React.FC<{
   state: ScoachState;
   currentUserName?: string;
   currentUserUid?: string;
+  currentUserSubjectGroup?: string;
   isAdminUser?: boolean;
   supervisors?: SupervisorDirectoryEntry[];
   loadingSupervisors?: boolean;
   onRefreshSupervisors?: () => Promise<void> | void;
+  teachers?: TeacherDirectoryEntry[];
+  loadingTeachers?: boolean;
+  onRefreshTeachers?: () => Promise<void> | void;
   onAddCoaching: (record: Omit<CoachingRecord, 'id'>, chunkedFile?: File) => Promise<void> | void;
   onUpdateCoaching?: (
     recordId: string,
@@ -622,10 +630,14 @@ export const CoachingRecordScreen: React.FC<{
   state,
   currentUserName,
   currentUserUid,
+  currentUserSubjectGroup,
   isAdminUser = false,
   supervisors = [],
   loadingSupervisors = false,
   onRefreshSupervisors,
+  teachers = [],
+  loadingTeachers = false,
+  onRefreshTeachers,
   onAddCoaching,
   onUpdateCoaching,
   onDeleteCoaching,
@@ -636,7 +648,11 @@ export const CoachingRecordScreen: React.FC<{
 
   const [showForm, setShowForm] = useState(false);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [teacherUid, setTeacherUid] = useState<string>(
+    isTeacherView ? currentUserUid || '' : ''
+  );
   const [teacherName, setTeacherName] = useState(isTeacherView ? currentUserName || '' : '');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [supervisorUid, setSupervisorUid] = useState<string>(() => {
     if (!isTeacherView && currentUserUid && supervisors.some((s) => s.uid === currentUserUid)) {
       return currentUserUid;
@@ -699,6 +715,36 @@ export const CoachingRecordScreen: React.FC<{
     }
   }, [currentUserUid, editingRecordId, isTeacherView, supervisorUid, supervisors]);
 
+  const activeTeacherSubject = isTeacherView
+    ? currentUserSubjectGroup
+    : teachers.find((t) => t.uid === teacherUid)?.subjectGroup || currentUserSubjectGroup;
+
+  const filteredSupervisors = React.useMemo(() => {
+    const matches = supervisors.filter((sup) => {
+      if (subjectFilter === 'all') return true;
+      return (
+        sup.subjectGroup === subjectFilter ||
+        sup.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP
+      );
+    });
+    return [...matches].sort((a, b) => {
+      const aExact =
+        activeTeacherSubject &&
+        (a.subjectGroup === activeTeacherSubject ||
+          a.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP)
+          ? 0
+          : 1;
+      const bExact =
+        activeTeacherSubject &&
+        (b.subjectGroup === activeTeacherSubject ||
+          b.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP)
+          ? 0
+          : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      return a.displayName.localeCompare(b.displayName, 'th');
+    });
+  }, [activeTeacherSubject, subjectFilter, supervisors]);
+
   const isScheduledMode = status === 'นัดหมายล่วงหน้า';
   const isOnlineFormat = format === 'นัดหมายออนไลน์';
 
@@ -719,13 +765,15 @@ export const CoachingRecordScreen: React.FC<{
       prepLink.trim() ||
       prepFile ||
       (!isTeacherView && !isScheduledMode && encouragementNote.trim()) ||
-      (!isTeacherView && teacherName.trim()) ||
+      (!isTeacherView && (teacherUid || teacherName.trim())) ||
       (isTeacherView && supervisorUid)
   );
 
   const resetFormFields = () => {
     setEditingRecordId(null);
+    setTeacherUid(isTeacherView ? currentUserUid || '' : '');
     setTeacherName(isTeacherView ? currentUserName || '' : '');
+    setSubjectFilter('all');
     const defaultSup =
       !isTeacherView && currentUserUid ? supervisors.find((s) => s.uid === currentUserUid) : undefined;
     setSupervisorUid(defaultSup?.uid || '');
@@ -750,7 +798,10 @@ export const CoachingRecordScreen: React.FC<{
 
   const handleStartEditRecord = (rec: CoachingRecord) => {
     setEditingRecordId(rec.id);
-    setTeacherName(rec.teacherName || '');
+    const matchedTeacher = teachers.find((t) => t.uid === rec.teacherUid);
+    setTeacherUid(matchedTeacher?.uid || rec.teacherUid || (isTeacherView ? currentUserUid || '' : ''));
+    setTeacherName(matchedTeacher?.displayName || rec.teacherName || '');
+    setSubjectFilter('all');
     const matchedSup = supervisors.find((s) => s.uid === rec.supervisorUid);
     setSupervisorUid(matchedSup?.uid || '');
     setSupervisorName(matchedSup?.displayName || rec.supervisorName || '');
@@ -841,11 +892,38 @@ export const CoachingRecordScreen: React.FC<{
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!topic.trim() || !teacherName.trim() || submitting || prepFileReading) return;
+    if (!topic.trim() || submitting || prepFileReading) return;
+
+    const chosenTeacher = !isTeacherView
+      ? teachers.find((t) => t.uid === teacherUid)
+      : undefined;
+
+    if (!isTeacherView && !chosenTeacher && !(editingRecordId && teacherName.trim())) {
+      setSubmitError('กรุณาเลือกครูผู้ร่วมพัฒนาที่มีรายชื่อในระบบ S-COACH เท่านั้น');
+      return;
+    }
 
     const chosenSup = supervisors.find((s) => s.uid === supervisorUid);
     if (!chosenSup) {
       setSubmitError('กรุณาเลือกศึกษานิเทศก์ที่มีรายชื่อในระบบ S-COACH เท่านั้น');
+      return;
+    }
+
+    const effectiveTeacherUid = isTeacherView ? currentUserUid : chosenTeacher?.uid;
+    const effectiveTeacherName = isTeacherView
+      ? currentUserName || teacherName.trim()
+      : chosenTeacher?.displayName || teacherName.trim();
+    const effectiveSchoolName = isTeacherView
+      ? state.schoolName
+      : chosenTeacher?.schoolName || state.schoolName;
+    const effectiveSubjectGroup =
+      (isTeacherView ? currentUserSubjectGroup : chosenTeacher?.subjectGroup) ||
+      chosenSup.subjectGroup ||
+      currentUserSubjectGroup ||
+      undefined;
+
+    if (!effectiveTeacherName) {
+      setSubmitError('กรุณาเลือกครูผู้ร่วมพัฒนา');
       return;
     }
 
@@ -874,7 +952,10 @@ export const CoachingRecordScreen: React.FC<{
           date: displayDate,
           appointmentDateIso: isScheduledMode ? appointmentDateIso : undefined,
           appointmentTime: isScheduledMode ? appointmentTime.trim() || '13:30' : undefined,
-          teacherName: teacherName.trim(),
+          teacherUid: effectiveTeacherUid,
+          teacherName: effectiveTeacherName,
+          schoolName: effectiveSchoolName,
+          subjectGroup: effectiveSubjectGroup,
           supervisorUid: chosenSup.uid,
           supervisorName: chosenSup.displayName,
           supervisorRole: chosenSup.role,
@@ -926,8 +1007,10 @@ export const CoachingRecordScreen: React.FC<{
               : {
                   appointmentConfirmation: canSelfConfirm ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน',
                 }),
-            teacherName: teacherName.trim(),
-            schoolName: state.schoolName,
+            teacherUid: effectiveTeacherUid,
+            teacherName: effectiveTeacherName,
+            schoolName: effectiveSchoolName,
+            subjectGroup: effectiveSubjectGroup,
             supervisorUid: chosenSup.uid,
             supervisorName: chosenSup.displayName,
             supervisorRole: chosenSup.role,
@@ -1189,27 +1272,77 @@ export const CoachingRecordScreen: React.FC<{
             </div>
           </div>
 
-          {/* Row 1: Teacher, Supervisor Assignee (Strict DB Select), Format */}
+          {/* Row 1: Teacher (Strict DB Select in Supervisor Mode), Supervisor Assignee (Strict DB Select + Subject Match), Format */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                ชื่อครูผู้ร่วมพัฒนา *
-              </label>
-              <input
-                type="text"
-                required
-                list="supervised-teacher-suggestions"
-                value={teacherName}
-                onChange={(e) => setTeacherName(e.target.value)}
-                placeholder="เช่น ครูอรุณี ใจดี"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
-              />
-              <datalist id="supervised-teacher-suggestions">
-                {state.supervisedTeachers.map((t) => (
-                  <option key={t.id} value={t.name} />
-                ))}
-              </datalist>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  ชื่อครูผู้ร่วมพัฒนา *
+                </label>
+                {!isTeacherView && onRefreshTeachers && (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshTeachers()}
+                    disabled={loadingTeachers}
+                    className="text-[11px] font-medium text-sky-700 hover:underline inline-flex items-center gap-1 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${loadingTeachers ? 'animate-spin' : ''}`}
+                    />
+                    รีเฟรชรายชื่อ
+                  </button>
+                )}
+              </div>
+              {isTeacherView ? (
+                <div className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-800 flex flex-col justify-center">
+                  <span className="font-medium truncate">{currentUserName || teacherName}</span>
+                  {currentUserSubjectGroup && (
+                    <span className="text-[11px] text-sky-700 truncate">
+                      กลุ่มสาระฯ {currentUserSubjectGroup}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <select
+                    required
+                    value={teacherUid}
+                    onChange={(e) => {
+                      const nextUid = e.target.value;
+                      setTeacherUid(nextUid);
+                      const matched = teachers.find((t) => t.uid === nextUid);
+                      setTeacherName(matched?.displayName || '');
+                    }}
+                    disabled={loadingTeachers && teachers.length === 0}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
+                  >
+                    <option value="">
+                      {loadingTeachers
+                        ? 'กำลังดึงรายชื่อครูในระบบ...'
+                        : teachers.length === 0
+                          ? 'ยังไม่มีรายชื่อครูในระบบ'
+                          : '-- เลือกครูผู้สอนในระบบ --'}
+                    </option>
+                    {teachers.map((t) => (
+                      <option key={t.uid} value={t.uid}>
+                        {t.displayName} · {t.subjectGroup || 'ยังไม่ระบุกลุ่มสาระฯ'} ·{' '}
+                        {t.schoolName}
+                      </option>
+                    ))}
+                  </select>
+                  {!loadingTeachers && teachers.length === 0 && (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      ยังไม่มีสมาชิกหมวดครูผู้สอนในฐานข้อมูล กรุณาให้ครูเข้าสู่ระบบหรือให้แอดมินเพิ่มรายชื่อก่อน
+                    </p>
+                  )}
+                  <p className="mt-1 text-[11px] text-slate-500 flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-sky-600 shrink-0" />
+                    นัดหมายจะส่งตรงไปยังครูที่คุณเลือกในระบบ
+                  </p>
+                </>
+              )}
             </div>
+
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="block text-xs font-medium text-slate-700">
@@ -1230,6 +1363,24 @@ export const CoachingRecordScreen: React.FC<{
                 )}
               </div>
               <select
+                aria-label="กรอง ศน. ตามกลุ่มสาระการเรียนรู้"
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                className="w-full min-h-[34px] px-2.5 mb-1.5 rounded-lg border border-sky-200 bg-sky-50/70 text-[11px] font-medium text-sky-900"
+              >
+                <option value="all">แสดง ศน. ทุกกลุ่มสาระ ({supervisors.length} คน)</option>
+                {activeTeacherSubject && (
+                  <option value={activeTeacherSubject}>
+                    เฉพาะกลุ่มสาระฯ {activeTeacherSubject} (และนิเทศภาพรวม)
+                  </option>
+                )}
+                {SUBJECT_GROUPS.filter((sg) => sg !== activeTeacherSubject).map((sg) => (
+                  <option key={sg} value={sg}>
+                    กลุ่มสาระฯ {sg}
+                  </option>
+                ))}
+              </select>
+              <select
                 required
                 value={supervisorUid}
                 onChange={(e) => {
@@ -1244,16 +1395,26 @@ export const CoachingRecordScreen: React.FC<{
                 <option value="">
                   {loadingSupervisors
                     ? 'กำลังดึงรายชื่อศึกษานิเทศก์ในระบบ...'
-                    : supervisors.length === 0
-                      ? 'ยังไม่มีรายชื่อศึกษานิเทศก์ในระบบ'
+                    : filteredSupervisors.length === 0
+                      ? 'ไม่พบศึกษานิเทศก์ในกลุ่มสาระที่เลือก'
                       : '-- เลือกศึกษานิเทศก์ในระบบ --'}
                 </option>
-                {supervisors.map((sup) => (
-                  <option key={sup.uid} value={sup.uid}>
-                    {sup.displayName} · {sup.schoolName} (
-                    {sup.role === 'admin' ? 'ผู้ดูแลระบบ / ศน.' : 'ศึกษานิเทศก์'})
-                  </option>
-                ))}
+                {filteredSupervisors.map((sup) => {
+                  const isMatch = Boolean(
+                    activeTeacherSubject &&
+                      (sup.subjectGroup === activeTeacherSubject ||
+                        sup.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP)
+                  );
+                  return (
+                    <option key={sup.uid} value={sup.uid}>
+                      {isMatch ? '★ ' : ''}
+                      {sup.displayName} ·{' '}
+                      {sup.subjectGroup ||
+                        (sup.role === 'admin' ? 'ผู้ดูแลระบบ / ศน.' : 'ยังไม่ระบุกลุ่มสาระฯ')}{' '}
+                      · {sup.schoolName}
+                    </option>
+                  );
+                })}
               </select>
               {!loadingSupervisors && supervisors.length === 0 && (
                 <p className="mt-1 text-[11px] text-amber-700">
@@ -1262,9 +1423,10 @@ export const CoachingRecordScreen: React.FC<{
               )}
               <p className="mt-1 text-[11px] text-slate-500 flex items-center gap-1">
                 <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
-                ส่งตรงและเห็นได้เฉพาะคุณกับ ศน. ที่เลือกเท่านั้น
+                ส่งตรงและเห็นได้เฉพาะครูกับ ศน. ที่เลือกเท่านั้น
               </p>
             </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">รูปแบบ</label>
               <select
@@ -1537,14 +1699,21 @@ export const CoachingRecordScreen: React.FC<{
             </button>
             <button
               type="submit"
-              disabled={submitting || prepFileReading || !supervisorUid}
+              disabled={
+                submitting ||
+                prepFileReading ||
+                !supervisorUid ||
+                (!isTeacherView && !teacherUid && !(editingRecordId && teacherName.trim()))
+              }
               className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center gap-1.5"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               {editingRecordId
                 ? 'บันทึกการแก้ไข'
                 : isScheduledMode
-                  ? 'ส่งนัดหมายถึง ศน.'
+                  ? isTeacherView
+                    ? 'ส่งนัดหมายถึง ศน.'
+                    : 'ส่งนัดหมายถึงครู'
                   : 'บันทึก Coaching'}
             </button>
           </div>
@@ -1579,6 +1748,11 @@ export const CoachingRecordScreen: React.FC<{
                 rec.supervisorUid === currentUserUid &&
                 rec.createdByUid !== currentUserUid
             );
+            const isIncomingTeacherAppt = Boolean(
+              currentUserUid &&
+                rec.teacherUid === currentUserUid &&
+                rec.createdByUid !== currentUserUid
+            );
 
             return (
               <div key={rec.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
@@ -1597,6 +1771,15 @@ export const CoachingRecordScreen: React.FC<{
                     )}
                     <span aria-hidden="true">·</span>
                     <span className="text-sky-700 font-medium">{rec.format}</span>
+                    {rec.subjectGroup && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
+                          <BookMarked className="w-3.5 h-3.5 text-sky-600" />
+                          {rec.subjectGroup}
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>ครู: {rec.teacherName}</span>
                     {rec.supervisorName && (
@@ -1611,6 +1794,11 @@ export const CoachingRecordScreen: React.FC<{
                     {isIncomingToMe && (
                       <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 font-semibold text-[11px]">
                         นัดหมายที่ส่งถึงคุณ
+                      </span>
+                    )}
+                    {isIncomingTeacherAppt && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold text-[11px]">
+                        นัดหมายนิเทศจาก ศน.
                       </span>
                     )}
                   </div>
