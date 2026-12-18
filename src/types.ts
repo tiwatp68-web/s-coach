@@ -93,9 +93,10 @@ export interface CoachingRecord {
   prepAttachmentMimeType?: string;
   prepAttachmentSizeBytes?: number;
   prepAttachmentChunkCount?: number;
-  appointmentConfirmation?: 'รอ ศน. ยืนยัน' | 'ยืนยันแล้ว';
+  appointmentConfirmation?: 'รอ ศน. ยืนยัน' | 'ยืนยันแล้ว' | 'ปฏิเสธนัดหมาย';
   confirmedByUid?: string;
   confirmedByName?: string;
+  rejectionReason?: string;
   followUpOutcome?: 'ดีขึ้น' | 'ต้องปรับเพิ่ม' | 'ทดลองใช้แล้ว';
   followUpNote?: string;
   followUpDate?: string;

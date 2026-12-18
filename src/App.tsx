@@ -140,19 +140,38 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     userProfile.photoURL || authUser.photoURL || ROLE_PROFILES[userProfile.persona].avatar;
   const displaySchool = userProfile.schoolName || ROLE_PROFILES[userProfile.persona].school;
 
+  const [isAdminUser, setIsAdminUser] = useState(
+    userProfile.persona === 'admin' ||
+      (authUser.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL
+  );
+
+  useEffect(() => {
+    let active = true;
+    checkIsAuthorizedAdmin(authUser.uid, authUser.email).then((allowed) => {
+      if (active) setIsAdminUser(allowed);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authUser.uid, authUser.email]);
+
   const storeContext = useMemo(
     () => ({
       uid: authUser.uid,
       displayName,
       schoolName: displaySchool,
       role: userProfile.persona as UserRole,
+      isAdmin: isAdminUser,
     }),
-    [authUser.uid, displayName, displaySchool, userProfile.persona]
+    [authUser.uid, displayName, displaySchool, userProfile.persona, isAdminUser]
   );
 
   const {
     state,
     loadingRecords,
+    supervisors,
+    loadingSupervisors,
+    refreshSupervisors,
     toggleMilestone,
     addGoal,
     updateGoal,
@@ -197,23 +216,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [aiPresetPrompt, setAiPresetPrompt] = useState<string>('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobilePreviewFrame, setMobilePreviewFrame] = useState(false);
-  const [isAdminUser, setIsAdminUser] = useState(
-    userProfile.persona === 'admin' ||
-      (authUser.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL
-  );
 
   const [adminSessionChecking, setAdminSessionChecking] = useState(false);
   const [adminSessionValid, setAdminSessionValid] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    checkIsAuthorizedAdmin(authUser.uid, authUser.email).then((allowed) => {
-      if (active) setIsAdminUser(allowed);
-    });
-    return () => {
-      active = false;
-    };
-  }, [authUser.uid, authUser.email]);
 
   useEffect(() => {
     if (!isAdminUser || activeScreen !== 'admin_portal') {
@@ -251,16 +256,32 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     };
   }, [isAdminUser, activeScreen, adminSessionToken, onClearAdminToken]);
 
+  const pendingIncomingCoachingCount = useMemo(() => {
+    if (state.role !== 'supervisor' && !isAdminUser) return 0;
+    return state.coachingRecords.filter(
+      (r) =>
+        r.status === 'นัดหมายล่วงหน้า' &&
+        (r.appointmentConfirmation || 'รอ ศน. ยืนยัน') === 'รอ ศน. ยืนยัน' &&
+        (isAdminUser || r.supervisorUid === authUser.uid)
+    ).length;
+  }, [authUser.uid, isAdminUser, state.coachingRecords, state.role]);
+
   const visibleMenus = useMemo(() => {
     const filtered = ALL_MAIN_MENUS.filter((m) => {
       if (m.id === 'admin_portal' && !isAdminUser) return false;
-      if (
-        (m.id === 'supervision_plan' || m.id === 'coaching_record') &&
-        state.role === 'teacher'
-      ) {
+      if (m.id === 'supervision_plan' && state.role === 'teacher') {
         return false;
       }
       return true;
+    }).map((item) => {
+      if (item.id === 'coaching_record' && state.role === 'teacher') {
+        return {
+          ...item,
+          label: 'นัดหมาย Coaching / ศน.',
+          group: 'ระบบครูและ ศน.',
+        };
+      }
+      return item;
     });
     return filtered.map((item, idx) => ({
       ...item,
@@ -390,6 +411,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           <CoachingRecordScreen
             state={state}
             currentUserName={displayName}
+            currentUserUid={authUser.uid}
+            isAdminUser={isAdminUser}
+            supervisors={supervisors}
+            loadingSupervisors={loadingSupervisors}
+            onRefreshSupervisors={refreshSupervisors}
             onAddCoaching={addCoachingRecord}
             onUpdateCoaching={updateCoachingRecord}
             onDeleteCoaching={deleteCoachingRecord}
@@ -750,20 +776,33 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 {visibleMenus.map((item) => {
                   const Icon = item.icon;
                   const active = activeScreen === item.id;
+                  const badgeCount =
+                    item.id === 'coaching_record' ? pendingIncomingCoachingCount : 0;
                   return (
                     <button
                       key={item.id}
                       onClick={() => handleNavigate(item.id)}
-                      className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-sm flex items-center gap-2.5 transition-colors ${
+                      className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-sm flex items-center justify-between gap-2 transition-colors ${
                         active
                           ? 'bg-sky-600 text-white font-semibold'
                           : 'text-slate-700 hover:bg-slate-100'
                       }`}
                     >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-sky-600'}`} />
-                      <span className="truncate">
-                        {item.num}. {item.label}
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-sky-600'}`} />
+                        <span className="truncate">
+                          {item.num}. {item.label}
+                        </span>
                       </span>
+                      {badgeCount > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                            active ? 'bg-white text-sky-700' : 'bg-amber-500 text-white'
+                          }`}
+                        >
+                          {badgeCount}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -836,6 +875,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 {visibleMenus.map((item) => {
                   const Icon = item.icon;
                   const active = activeScreen === item.id;
+                  const badgeCount =
+                    item.id === 'coaching_record' ? pendingIncomingCoachingCount : 0;
                   return (
                     <button
                       key={item.id}
@@ -851,6 +892,15 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                         <span className="text-sm">
                           {item.num}. {item.label}
                         </span>
+                        {badgeCount > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold ${
+                              active ? 'bg-white text-sky-700' : 'bg-amber-500 text-white'
+                            }`}
+                          >
+                            {badgeCount}
+                          </span>
+                        )}
                       </div>
                       <span
                         className={`text-[11px] ${

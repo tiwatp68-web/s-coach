@@ -752,24 +752,37 @@ export function useCoachStore(userContext: StoreUserContext | null) {
       let nextConfirmation = updates.appointmentConfirmation ?? existingRec.appointmentConfirmation;
       let nextConfirmedByUid = existingRec.confirmedByUid;
       let nextConfirmedByName = existingRec.confirmedByName;
+      let nextRejectionReason =
+        updates.rejectionReason !== undefined
+          ? updates.rejectionReason
+          : existingRec.rejectionReason;
 
       if (isChangingSupervisor && !userContext?.isAdmin) {
         nextConfirmation = 'รอ ศน. ยืนยัน';
         nextConfirmedByUid = undefined;
         nextConfirmedByName = undefined;
-      } else if (updates.appointmentConfirmation === 'ยืนยันแล้ว') {
+        nextRejectionReason = undefined;
+      } else if (
+        updates.appointmentConfirmation === 'ยืนยันแล้ว' ||
+        updates.appointmentConfirmation === 'ปฏิเสธนัดหมาย'
+      ) {
         if (canConfirm) {
-          nextConfirmation = 'ยืนยันแล้ว';
+          nextConfirmation = updates.appointmentConfirmation;
           nextConfirmedByUid = userContext?.uid;
           nextConfirmedByName = userContext?.displayName;
+          if (updates.appointmentConfirmation === 'ยืนยันแล้ว') {
+            nextRejectionReason = undefined;
+          }
         } else {
           nextConfirmation = existingRec.appointmentConfirmation || 'รอ ศน. ยืนยัน';
+          nextRejectionReason = existingRec.rejectionReason;
         }
       } else if (updates.appointmentConfirmation === 'รอ ศน. ยืนยัน') {
-        if (canConfirm || isChangingSupervisor) {
+        if (canConfirm || isChangingSupervisor || existingRec.createdByUid === userContext?.uid) {
           nextConfirmation = 'รอ ศน. ยืนยัน';
           nextConfirmedByUid = undefined;
           nextConfirmedByName = undefined;
+          nextRejectionReason = undefined;
         }
       }
 
@@ -786,6 +799,7 @@ export function useCoachStore(userContext: StoreUserContext | null) {
         appointmentConfirmation: nextConfirmation,
         confirmedByUid: nextConfirmedByUid,
         confirmedByName: nextConfirmedByName,
+        rejectionReason: nextRejectionReason,
       };
 
       const isSharedAppointment = Boolean(merged.supervisorUid);

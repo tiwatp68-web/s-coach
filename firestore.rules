@@ -42,6 +42,20 @@ service cloud.firestore {
       );
     }
 
+    function isRegisteredSupervisorOrAdmin(uid) {
+      return isAdmin() || (
+        isValidId(uid) &&
+        exists(/databases/$(database)/documents/supervisors/$(uid)) &&
+        get(/databases/$(database)/documents/supervisors/$(uid)).data.role in ['supervisor', 'admin']
+      );
+    }
+
+    function isTargetSupervisorRegistered(supUid) {
+      return isValidId(supUid) &&
+        exists(/databases/$(database)/documents/supervisors/$(supUid)) &&
+        get(/databases/$(database)/documents/supervisors/$(supUid)).data.role in ['supervisor', 'admin'];
+    }
+
     function isValidAdminAccount(data, adminUid) {
       return data.keys().hasAll(['uid', 'email', 'label', 'createdAt'])
         && data.keys().hasOnly(['uid', 'email', 'label', 'createdAt'])
@@ -60,6 +74,13 @@ service cloud.firestore {
         && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
         && isValidEmailId(data.addedBy)
         && data.createdAt is timestamp;
+    }
+
+    function isValidPlcImageDataUrl(val) {
+      return val is string
+        && val.size() >= 25
+        && val.size() <= 180000
+        && val.matches('^data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+$');
     }
 
     function isValidUserProfile(data, userId) {
@@ -114,13 +135,6 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isValidPlcImageDataUrl(val) {
-      return val is string
-        && val.size() >= 25
-        && val.size() <= 180000
-        && val.matches('^data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+$');
-    }
-
     function isValidPlcPost(data, postId) {
       return data.keys().hasAll(['id', 'authorUid', 'author', 'school', 'group', 'category', 'title', 'summary', 'images', 'pdpaConfirmed', 'visibility', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'authorUid', 'author', 'school', 'group', 'category', 'title', 'summary', 'images', 'pdpaConfirmed', 'visibility', 'createdAt', 'updatedAt'])
@@ -143,6 +157,73 @@ service cloud.firestore {
         && data.visibility == 'community'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidSupervisorDirectoryEntry(data, supUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'schoolName', 'role', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'schoolName', 'role', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == supUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && data.role in ['supervisor', 'admin']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachingAppointment(data, appointmentId) {
+      return data.keys().hasAll([
+          'id', 'createdByUid', 'supervisorUid', 'supervisorName', 'supervisorRole',
+          'teacherName', 'schoolName', 'status', 'appointmentConfirmation',
+          'confirmedByUid', 'confirmedByName', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'createdByUid', 'supervisorUid', 'supervisorName', 'supervisorRole',
+          'teacherName', 'schoolName', 'status', 'appointmentConfirmation',
+          'confirmedByUid', 'confirmedByName', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == appointmentId
+        && isValidId(data.createdByUid)
+        && isValidId(data.supervisorUid)
+        && data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 120
+        && data.supervisorRole in ['supervisor', 'admin']
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && data.status in ['บันทึกแล้ว', 'นัดหมายล่วงหน้า', 'ดำเนินการแล้ว', 'ติดตามผลแล้ว']
+        && data.appointmentConfirmation in ['รอ ศน. ยืนยัน', 'ยืนยันแล้ว', 'ปฏิเสธนัดหมาย']
+        && data.confirmedByUid is string && data.confirmedByUid.size() <= 128
+        && data.confirmedByName is string && data.confirmedByName.size() <= 120
+        && data.payload is map
+        && data.payload.keys().hasAll(['topic', 'format', 'date'])
+        && data.payload.topic is string && data.payload.topic.size() >= 1 && data.payload.topic.size() <= 300
+        && data.payload.format in ['เยี่ยมชั้นเรียนกัลยาณมิตร', 'สนทนาสะท้อนคิด', 'Co-teaching', 'นัดหมายออนไลน์']
+        && data.payload.date is string && data.payload.date.size() >= 1 && data.payload.date.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachingAppointmentChunk(data, appointmentId, chunkId) {
+      return data.keys().hasAll(['id', 'appointmentId', 'ownerUid', 'chunkIndex', 'data', 'createdAt'])
+        && data.keys().hasOnly(['id', 'appointmentId', 'ownerUid', 'chunkIndex', 'data', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == chunkId
+        && isValidId(data.appointmentId)
+        && data.appointmentId == appointmentId
+        && isValidId(data.ownerUid)
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 40
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 960000
+        && data.createdAt is timestamp;
+    }
+
+    function canAccessAppointment(appointmentId) {
+      return isSignedIn() && (
+        isAdmin() || (
+          exists(/databases/$(database)/documents/coachingAppointments/$(appointmentId)) && (
+            get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data.createdByUid == request.auth.uid ||
+            get(/databases/$(database)/documents/coachingAppointments/$(appointmentId)).data.supervisorUid == request.auth.uid
+          )
+        )
+      );
     }
 
     match /admins/{adminUid} {
@@ -291,6 +372,156 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'group', 'category', 'images', 'pdpaConfirmed', 'updatedAt']);
 
       allow delete: if isValidId(postId) && isSignedIn() && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    match /supervisors/{supervisorUid} {
+      allow get: if isValidId(supervisorUid) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.role in ['supervisor', 'admin'];
+
+      allow create: if isValidId(supervisorUid)
+        && isSignedIn()
+        && isValidSupervisorDirectoryEntry(incoming(), supervisorUid)
+        && (
+          isAdmin() || (
+            isOwner(supervisorUid) &&
+            incoming().role == 'supervisor' &&
+            exists(/databases/$(database)/documents/users/$(supervisorUid)) &&
+            get(/databases/$(database)/documents/users/$(supervisorUid)).data.persona == 'supervisor'
+          )
+        )
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(supervisorUid)
+        && isSignedIn()
+        && isValidSupervisorDirectoryEntry(incoming(), supervisorUid)
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() || (
+            isOwner(supervisorUid) &&
+            incoming().role == 'supervisor' &&
+            exists(/databases/$(database)/documents/users/$(supervisorUid)) &&
+            get(/databases/$(database)/documents/users/$(supervisorUid)).data.persona == 'supervisor'
+          )
+        )
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'schoolName', 'role', 'updatedAt']);
+
+      allow delete: if isValidId(supervisorUid) && (isOwner(supervisorUid) || isAdmin());
+    }
+
+    match /coachingAppointments/{appointmentId} {
+      allow get: if isValidId(appointmentId)
+        && isSignedIn()
+        && (existing().createdByUid == request.auth.uid || existing().supervisorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.createdByUid == request.auth.uid || resource.data.supervisorUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(appointmentId)
+        && isSignedIn()
+        && isValidCoachingAppointment(incoming(), appointmentId)
+        && (incoming().createdByUid == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTargetSupervisorRegistered(incoming().supervisorUid)
+        && (
+          (
+            incoming().appointmentConfirmation == 'รอ ศน. ยืนยัน'
+            && incoming().confirmedByUid == ''
+            && incoming().confirmedByName == ''
+          ) ||
+          (
+            incoming().appointmentConfirmation == 'ยืนยันแล้ว' && (
+              isAdmin() ||
+              (
+                incoming().supervisorUid == request.auth.uid &&
+                isRegisteredSupervisorOrAdmin(request.auth.uid) &&
+                incoming().confirmedByUid == request.auth.uid
+              )
+            )
+          )
+        );
+
+      allow update: if isValidId(appointmentId)
+        && isSignedIn()
+        && isValidCoachingAppointment(incoming(), appointmentId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isTargetSupervisorRegistered(incoming().supervisorUid)
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherName', 'schoolName',
+              'status', 'appointmentConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().supervisorUid == request.auth.uid &&
+            isRegisteredSupervisorOrAdmin(request.auth.uid) &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisorName == existing().supervisorName &&
+            incoming().supervisorRole == existing().supervisorRole &&
+            incoming().teacherName == existing().teacherName &&
+            incoming().schoolName == existing().schoolName &&
+            (
+              (incoming().appointmentConfirmation == 'รอ ศน. ยืนยัน' && incoming().confirmedByUid == '' && incoming().confirmedByName == '') ||
+              (incoming().appointmentConfirmation in ['ยืนยันแล้ว', 'ปฏิเสธนัดหมาย'] && incoming().confirmedByUid == request.auth.uid && incoming().confirmedByName.size() >= 1)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'appointmentConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().createdByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherName', 'schoolName',
+              'status', 'appointmentConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
+            ]) &&
+            (
+              (
+                incoming().appointmentConfirmation == 'รอ ศน. ยืนยัน' &&
+                incoming().confirmedByUid == '' &&
+                incoming().confirmedByName == ''
+              ) ||
+              (
+                existing().appointmentConfirmation in ['ยืนยันแล้ว', 'ปฏิเสธนัดหมาย'] &&
+                incoming().supervisorUid == existing().supervisorUid &&
+                incoming().appointmentConfirmation == existing().appointmentConfirmation &&
+                incoming().confirmedByUid == existing().confirmedByUid &&
+                incoming().confirmedByName == existing().confirmedByName
+              ) ||
+              (
+                incoming().supervisorUid == request.auth.uid &&
+                isRegisteredSupervisorOrAdmin(request.auth.uid) &&
+                incoming().appointmentConfirmation in ['ยืนยันแล้ว', 'ปฏิเสธนัดหมาย'] &&
+                incoming().confirmedByUid == request.auth.uid &&
+                incoming().confirmedByName.size() >= 1
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(appointmentId)
+        && isSignedIn()
+        && (existing().createdByUid == request.auth.uid || existing().supervisorUid == request.auth.uid || isAdmin());
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(appointmentId) && isValidId(chunkId) && canAccessAppointment(appointmentId);
+        allow list: if isValidId(appointmentId) && canAccessAppointment(appointmentId);
+
+        allow create: if isValidId(appointmentId)
+          && isValidId(chunkId)
+          && canAccessAppointment(appointmentId)
+          && isValidCoachingAppointmentChunk(incoming(), appointmentId, chunkId)
+          && (incoming().ownerUid == request.auth.uid || isAdmin())
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(appointmentId) && isValidId(chunkId) && canAccessAppointment(appointmentId);
+      }
     }
   }
 }

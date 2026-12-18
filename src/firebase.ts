@@ -1040,6 +1040,7 @@ function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
     followUpOutcome: rec.followUpOutcome,
     followUpNote: rec.followUpNote,
     followUpDate: rec.followUpDate,
+    rejectionReason: rec.rejectionReason,
   };
   const cleaned: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
@@ -1050,6 +1051,14 @@ function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
 
 function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
   const p = (data.payload as Record<string, unknown>) || {};
+  const rawConfirm = data.appointmentConfirmation;
+  const appointmentConfirmation: CoachingRecord['appointmentConfirmation'] =
+    rawConfirm === 'ยืนยันแล้ว'
+      ? 'ยืนยันแล้ว'
+      : rawConfirm === 'ปฏิเสธนัดหมาย'
+        ? 'ปฏิเสธนัดหมาย'
+        : 'รอ ศน. ยืนยัน';
+
   return {
     id: String(data.id || ''),
     createdByUid: typeof data.createdByUid === 'string' ? data.createdByUid : undefined,
@@ -1059,8 +1068,7 @@ function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
     teacherName: String(data.teacherName || ''),
     schoolName: String(data.schoolName || ''),
     status: (data.status as CoachingRecord['status']) || 'นัดหมายล่วงหน้า',
-    appointmentConfirmation:
-      data.appointmentConfirmation === 'ยืนยันแล้ว' ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน',
+    appointmentConfirmation,
     confirmedByUid:
       typeof data.confirmedByUid === 'string' && data.confirmedByUid
         ? data.confirmedByUid
@@ -1069,6 +1077,8 @@ function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
       typeof data.confirmedByName === 'string' && data.confirmedByName
         ? data.confirmedByName
         : undefined,
+    rejectionReason:
+      typeof p.rejectionReason === 'string' && p.rejectionReason ? p.rejectionReason : undefined,
     date: String(p.date || 'วันนี้'),
     format: (p.format as CoachingRecord['format']) || 'สนทนาสะท้อนคิด',
     topic: String(p.topic || ''),
@@ -1197,8 +1207,14 @@ export async function saveSharedCoachingAppointment(
   const path = `coachingAppointments/${safeId}`;
   const docRef = doc(db, 'coachingAppointments', safeId);
 
-  const confirmation =
-    record.appointmentConfirmation === 'ยืนยันแล้ว' ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน';
+  const confirmation: CoachingRecord['appointmentConfirmation'] =
+    record.appointmentConfirmation === 'ยืนยันแล้ว'
+      ? 'ยืนยันแล้ว'
+      : record.appointmentConfirmation === 'ปฏิเสธนัดหมาย'
+        ? 'ปฏิเสธนัดหมาย'
+        : 'รอ ศน. ยืนยัน';
+
+  const hasRespondent = confirmation === 'ยืนยันแล้ว' || confirmation === 'ปฏิเสธนัดหมาย';
 
   const fields = {
     supervisorUid: safeSupUid,
@@ -1208,10 +1224,8 @@ export async function saveSharedCoachingAppointment(
     schoolName: (record.schoolName || 'โรงเรียนในเครือข่าย').trim().slice(0, 150),
     status: record.status,
     appointmentConfirmation: confirmation,
-    confirmedByUid:
-      confirmation === 'ยืนยันแล้ว' ? (record.confirmedByUid || '').slice(0, 128) : '',
-    confirmedByName:
-      confirmation === 'ยืนยันแล้ว' ? (record.confirmedByName || '').slice(0, 120) : '',
+    confirmedByUid: hasRespondent ? (record.confirmedByUid || '').slice(0, 128) : '',
+    confirmedByName: hasRespondent ? (record.confirmedByName || '').slice(0, 120) : '',
     payload: buildCoachingPayloadMap(record),
     updatedAt: serverTimestamp(),
   };

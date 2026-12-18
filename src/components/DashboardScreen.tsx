@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   ChevronRight,
   ArrowUpRight,
+  Bell,
 } from 'lucide-react';
 import { ScoachState, ScreenId } from '../types';
 import { ROLE_PROFILES } from '../data/initialState';
@@ -47,9 +48,37 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     const innovationTotal = state.plcPosts.length;
     const supName = authenticatedUser?.displayName || ROLE_PROFILES.supervisor.name;
     const supSchool = authenticatedUser?.schoolName || state.schoolName;
+    const pendingAppointments = state.coachingRecords.filter(
+      (r) => r.status === 'นัดหมายล่วงหน้า' && (r.appointmentConfirmation || 'รอ ศน. ยืนยัน') === 'รอ ศน. ยืนยัน'
+    );
 
     return (
       <div className="space-y-6">
+        {pendingAppointments.length > 0 && (
+          <section className="rounded-2xl bg-amber-50 border border-amber-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-amber-950">
+                  แจ้งเตือน: มีคำขอนัดหมาย Coaching จากครู {pendingAppointments.length} รายการ รอคุณตอบรับหรือปฏิเสธ
+                </p>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  ข้อมูลนัดหมายนี้ส่งตรงถึงคุณเท่านั้น กรุณาตรวจสอบวัน-เวลาและกดตอบรับหรือปฏิเสธนัดหมาย
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('coaching_record')}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              ตรวจสอบและตอบรับนัดหมาย
+            </button>
+          </section>
+        )}
+
         <section className="rounded-2xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 sm:p-6 text-white shadow-sm">
           <div>
             <p className="text-xs font-medium text-sky-100">
@@ -532,27 +561,47 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 ยังไม่มีบันทึกหรือนัดหมาย Coaching ในระบบ
               </p>
             ) : (
-              state.coachingRecords.slice(0, 2).map((rec) => (
-                <div
-                  key={rec.id}
-                  className="p-3.5 rounded-xl bg-slate-50 border border-slate-100"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-slate-500">
-                      {rec.date} · {rec.format}
-                    </span>
-                    <span
-                      className={`font-semibold ${
-                        rec.status === 'นัดหมายล่วงหน้า' ? 'text-sky-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      {rec.status}
-                    </span>
+              state.coachingRecords.slice(0, 2).map((rec) => {
+                const confirmState = rec.appointmentConfirmation || 'รอ ศน. ยืนยัน';
+                return (
+                  <div
+                    key={rec.id}
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-100"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-500">
+                        {rec.date} · {rec.format}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {rec.status === 'นัดหมายล่วงหน้า' && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
+                              confirmState === 'ยืนยันแล้ว'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : confirmState === 'ปฏิเสธนัดหมาย'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {confirmState}
+                          </span>
+                        )}
+                        <span
+                          className={`font-semibold ${
+                            rec.status === 'นัดหมายล่วงหน้า' ? 'text-sky-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {rec.status}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">{rec.topic}</p>
+                    <p className="mt-1 text-xs text-slate-600 line-clamp-2">
+                      ศน. ผู้รับนัด: {rec.supervisorName} · {rec.sharedAgreement || rec.prepNote || ''}
+                    </p>
                   </div>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">{rec.topic}</p>
-                  <p className="mt-1 text-xs text-slate-600 line-clamp-2">{rec.sharedAgreement}</p>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

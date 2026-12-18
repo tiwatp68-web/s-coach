@@ -354,7 +354,7 @@
         },
         "appointmentConfirmation": {
           "type": "string",
-          "enum": ["รอ ศน. ยืนยัน", "ยืนยันแล้ว"]
+          "enum": ["รอ ศน. ยืนยัน", "ยืนยันแล้ว", "ปฏิเสธนัดหมาย"]
         },
         "confirmedByUid": {
           "type": "string",

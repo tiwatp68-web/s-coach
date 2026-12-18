@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ClipboardList,
   Plus,
@@ -20,8 +20,17 @@ import {
   Clock,
   Pencil,
   Trash2,
+  RefreshCw,
+  Bell,
+  XCircle,
+  Lock,
 } from 'lucide-react';
-import { ScoachState, SupervisionPlan, CoachingRecord } from '../types';
+import {
+  ScoachState,
+  SupervisionPlan,
+  CoachingRecord,
+  SupervisorDirectoryEntry,
+} from '../types';
 import { processImageForPdpa } from '../utils/pdpaImage';
 import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
 
@@ -587,6 +596,11 @@ function downloadAppointmentIcs(rec: CoachingRecord): void {
 export const CoachingRecordScreen: React.FC<{
   state: ScoachState;
   currentUserName?: string;
+  currentUserUid?: string;
+  isAdminUser?: boolean;
+  supervisors?: SupervisorDirectoryEntry[];
+  loadingSupervisors?: boolean;
+  onRefreshSupervisors?: () => Promise<void> | void;
   onAddCoaching: (record: Omit<CoachingRecord, 'id'>, chunkedFile?: File) => Promise<void> | void;
   onUpdateCoaching?: (
     recordId: string,
@@ -607,6 +621,11 @@ export const CoachingRecordScreen: React.FC<{
 }> = ({
   state,
   currentUserName,
+  currentUserUid,
+  isAdminUser = false,
+  supervisors = [],
+  loadingSupervisors = false,
+  onRefreshSupervisors,
   onAddCoaching,
   onUpdateCoaching,
   onDeleteCoaching,
@@ -618,6 +637,12 @@ export const CoachingRecordScreen: React.FC<{
   const [showForm, setShowForm] = useState(false);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [teacherName, setTeacherName] = useState(isTeacherView ? currentUserName || '' : '');
+  const [supervisorUid, setSupervisorUid] = useState<string>(() => {
+    if (!isTeacherView && currentUserUid && supervisors.some((s) => s.uid === currentUserUid)) {
+      return currentUserUid;
+    }
+    return '';
+  });
   const [supervisorName, setSupervisorName] = useState(
     !isTeacherView ? currentUserName || '' : ''
   );
@@ -640,10 +665,15 @@ export const CoachingRecordScreen: React.FC<{
   const [prepFileReading, setPrepFileReading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [status, setStatus] = useState<CoachingRecord['status']>('บันทึกแล้ว');
+  const [status, setStatus] = useState<CoachingRecord['status']>(
+    isTeacherView ? 'นัดหมายล่วงหน้า' : 'บันทึกแล้ว'
+  );
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [confirmDeleteRecord, setConfirmDeleteRecord] = useState<CoachingRecord | null>(null);
   const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
+  const [filterMode, setFilterMode] = useState<'all' | 'pending'>('all');
+  const [decliningRecordId, setDecliningRecordId] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState('');
 
   const [completingRecordId, setCompletingRecordId] = useState<string | null>(null);
   const [completeAgreement, setCompleteAgreement] = useState('');
@@ -655,8 +685,30 @@ export const CoachingRecordScreen: React.FC<{
   const [followUpNote, setFollowUpNote] = useState('');
   const [downloadingRecId, setDownloadingRecId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (
+      !editingRecordId &&
+      !isTeacherView &&
+      !supervisorUid &&
+      currentUserUid &&
+      supervisors.some((s) => s.uid === currentUserUid)
+    ) {
+      const me = supervisors.find((s) => s.uid === currentUserUid);
+      setSupervisorUid(currentUserUid);
+      if (me) setSupervisorName(me.displayName);
+    }
+  }, [currentUserUid, editingRecordId, isTeacherView, supervisorUid, supervisors]);
+
   const isScheduledMode = status === 'นัดหมายล่วงหน้า';
   const isOnlineFormat = format === 'นัดหมายออนไลน์';
+
+  const canCurrentUserConfirm = (rec: CoachingRecord): boolean =>
+    Boolean(
+      isAdminUser ||
+        (rec.supervisorUid &&
+          rec.supervisorUid === currentUserUid &&
+          supervisors.some((s) => s.uid === currentUserUid))
+    );
 
   const hasDraftContent = Boolean(
     editingRecordId ||
@@ -668,13 +720,16 @@ export const CoachingRecordScreen: React.FC<{
       prepFile ||
       (!isTeacherView && !isScheduledMode && encouragementNote.trim()) ||
       (!isTeacherView && teacherName.trim()) ||
-      (isTeacherView && supervisorName.trim())
+      (isTeacherView && supervisorUid)
   );
 
   const resetFormFields = () => {
     setEditingRecordId(null);
     setTeacherName(isTeacherView ? currentUserName || '' : '');
-    setSupervisorName(!isTeacherView ? currentUserName || '' : '');
+    const defaultSup =
+      !isTeacherView && currentUserUid ? supervisors.find((s) => s.uid === currentUserUid) : undefined;
+    setSupervisorUid(defaultSup?.uid || '');
+    setSupervisorName(defaultSup?.displayName || (!isTeacherView ? currentUserName || '' : ''));
     setFormat('สนทนาสะท้อนคิด');
     setDate('วันนี้');
     setAppointmentDateIso(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
@@ -690,13 +745,15 @@ export const CoachingRecordScreen: React.FC<{
     setRemoveExistingAttachment(false);
     setPrepFileError(null);
     setSubmitError(null);
-    setStatus('บันทึกแล้ว');
+    setStatus(isTeacherView ? 'นัดหมายล่วงหน้า' : 'บันทึกแล้ว');
   };
 
   const handleStartEditRecord = (rec: CoachingRecord) => {
     setEditingRecordId(rec.id);
     setTeacherName(rec.teacherName || '');
-    setSupervisorName(rec.supervisorName || '');
+    const matchedSup = supervisors.find((s) => s.uid === rec.supervisorUid);
+    setSupervisorUid(matchedSup?.uid || '');
+    setSupervisorName(matchedSup?.displayName || rec.supervisorName || '');
     setFormat(rec.format);
     setStatus(rec.status);
     setDate(rec.date || 'วันนี้');
@@ -785,6 +842,18 @@ export const CoachingRecordScreen: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim() || !teacherName.trim() || submitting || prepFileReading) return;
+
+    const chosenSup = supervisors.find((s) => s.uid === supervisorUid);
+    if (!chosenSup) {
+      setSubmitError('กรุณาเลือกศึกษานิเทศก์ที่มีรายชื่อในระบบ S-COACH เท่านั้น');
+      return;
+    }
+
+    const canSelfConfirm = Boolean(
+      isAdminUser ||
+        (chosenSup.uid === currentUserUid && supervisors.some((s) => s.uid === currentUserUid))
+    );
+
     setSubmitError(null);
     setSubmitting(true);
     try {
@@ -794,15 +863,27 @@ export const CoachingRecordScreen: React.FC<{
       const cleanedAgreement = sharedAgreement.trim();
 
       if (editingRecordId && onUpdateCoaching) {
+        const existingEditingRec = state.coachingRecords.find((r) => r.id === editingRecordId);
+        const shouldResubmitPending = Boolean(
+          isTeacherView &&
+            existingEditingRec &&
+            (existingEditingRec.appointmentConfirmation === 'ปฏิเสธนัดหมาย' ||
+              existingEditingRec.supervisorUid !== chosenSup.uid)
+        );
         const updates: Partial<CoachingRecord> = {
           date: displayDate,
           appointmentDateIso: isScheduledMode ? appointmentDateIso : undefined,
           appointmentTime: isScheduledMode ? appointmentTime.trim() || '13:30' : undefined,
           teacherName: teacherName.trim(),
-          supervisorName: supervisorName.trim() || currentUserName || 'ศึกษานิเทศก์คู่คิด',
+          supervisorUid: chosenSup.uid,
+          supervisorName: chosenSup.displayName,
+          supervisorRole: chosenSup.role,
           format,
           topic: topic.trim(),
           status,
+          ...(shouldResubmitPending
+            ? { appointmentConfirmation: 'รอ ศน. ยืนยัน', rejectionReason: undefined }
+            : {}),
           meetingLink: isOnlineFormat ? meetingLink.trim() || undefined : undefined,
           locationOrClassroom: !isOnlineFormat ? locationOrClassroom.trim() || undefined : undefined,
           prepLink: prepLink.trim() || undefined,
@@ -826,7 +907,7 @@ export const CoachingRecordScreen: React.FC<{
             : {}),
         };
 
-        await onUpdateCoaching(editingRecordId, updates, 'แก้ไขบันทึก Coaching', {
+        await onUpdateCoaching(editingRecordId, updates, 'แก้ไขบันทึก / นัดหมาย Coaching', {
           chunkedFile: prepFile?.rawFile,
           removePrepAttachment: removeExistingAttachment && !prepFile,
         });
@@ -838,14 +919,18 @@ export const CoachingRecordScreen: React.FC<{
               ? {
                   appointmentDateIso,
                   appointmentTime: appointmentTime.trim() || '13:30',
-                  appointmentConfirmation: isTeacherView ? 'รอ ศน. ยืนยัน' : 'ยืนยันแล้ว',
+                  appointmentConfirmation: canSelfConfirm ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน',
                   prepNote:
                     cleanedAgreement || 'เตรียมประเด็นและสื่อประกอบการสอนเพื่อแลกเปลี่ยนร่วมกัน',
                 }
-              : {}),
+              : {
+                  appointmentConfirmation: canSelfConfirm ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน',
+                }),
             teacherName: teacherName.trim(),
             schoolName: state.schoolName,
-            supervisorName: supervisorName.trim() || currentUserName || 'ศึกษานิเทศก์คู่คิด',
+            supervisorUid: chosenSup.uid,
+            supervisorName: chosenSup.displayName,
+            supervisorRole: chosenSup.role,
             format,
             topic: topic.trim(),
             sharedAgreement: isScheduledMode
@@ -893,6 +978,7 @@ export const CoachingRecordScreen: React.FC<{
   const handleSaveCompleteTalk = (e: React.FormEvent, rec: CoachingRecord) => {
     e.preventDefault();
     if (!onUpdateCoaching) return;
+    const allowConfirm = canCurrentUserConfirm(rec);
     onUpdateCoaching(
       rec.id,
       {
@@ -902,7 +988,10 @@ export const CoachingRecordScreen: React.FC<{
         encouragementNote: isTeacherView
           ? rec.encouragementNote || ''
           : completeEncouragement.trim() || 'พร้อมสนับสนุนและเป็นกำลังใจให้ในการทดลองใช้ครับ',
-        appointmentConfirmation: 'ยืนยันแล้ว',
+        appointmentConfirmation: allowConfirm
+          ? 'ยืนยันแล้ว'
+          : rec.appointmentConfirmation || 'รอ ศน. ยืนยัน',
+        ...(allowConfirm ? { rejectionReason: undefined } : {}),
       },
       'บันทึกผลหลังการพูดคุย (ดำเนินการแล้ว)'
     );
@@ -911,11 +1000,48 @@ export const CoachingRecordScreen: React.FC<{
     setCompleteEncouragement('');
   };
 
-  const handleToggleConfirmation = (rec: CoachingRecord) => {
-    if (!onUpdateCoaching) return;
-    const nextConfirm: NonNullable<CoachingRecord['appointmentConfirmation']> =
-      rec.appointmentConfirmation === 'ยืนยันแล้ว' ? 'รอ ศน. ยืนยัน' : 'ยืนยันแล้ว';
-    onUpdateCoaching(rec.id, { appointmentConfirmation: nextConfirm }, `อัปเดตสถานะนัดหมาย (${nextConfirm})`);
+  const handleAcceptAppointment = (rec: CoachingRecord) => {
+    if (!onUpdateCoaching || !canCurrentUserConfirm(rec)) return;
+    onUpdateCoaching(
+      rec.id,
+      { appointmentConfirmation: 'ยืนยันแล้ว', rejectionReason: undefined },
+      'ตอบรับยืนยันนัดหมาย Coaching'
+    );
+    if (decliningRecordId === rec.id) {
+      setDecliningRecordId(null);
+      setDeclineReason('');
+    }
+  };
+
+  const handleOpenDecline = (rec: CoachingRecord) => {
+    if (!canCurrentUserConfirm(rec)) return;
+    setDecliningRecordId(rec.id);
+    setDeclineReason(rec.rejectionReason || '');
+  };
+
+  const handleSubmitDecline = (e: React.FormEvent, rec: CoachingRecord) => {
+    e.preventDefault();
+    if (!onUpdateCoaching || !canCurrentUserConfirm(rec)) return;
+    onUpdateCoaching(
+      rec.id,
+      {
+        appointmentConfirmation: 'ปฏิเสธนัดหมาย',
+        rejectionReason:
+          declineReason.trim() || 'ไม่สะดวกในช่วงเวลาที่นัดหมาย กรุณาเลือกวัน-เวลาใหม่อีกครั้ง',
+      },
+      'ปฏิเสธนัดหมาย Coaching'
+    );
+    setDecliningRecordId(null);
+    setDeclineReason('');
+  };
+
+  const handleResetToPending = (rec: CoachingRecord) => {
+    if (!onUpdateCoaching || !canCurrentUserConfirm(rec)) return;
+    onUpdateCoaching(
+      rec.id,
+      { appointmentConfirmation: 'รอ ศน. ยืนยัน', rejectionReason: undefined },
+      'เปลี่ยนสถานะนัดหมายเป็นรอ ศน. ยืนยัน'
+    );
   };
 
   const handleDownloadPrepFile = async (rec: CoachingRecord) => {
@@ -966,6 +1092,18 @@ export const CoachingRecordScreen: React.FC<{
 
   const activeAgreementChips = isScheduledMode ? PREP_QUICK_CHIPS : AGREEMENT_QUICK_CHIPS;
 
+  const pendingIncomingRecords = state.coachingRecords.filter(
+    (r) =>
+      r.status === 'นัดหมายล่วงหน้า' &&
+      (r.appointmentConfirmation || 'รอ ศน. ยืนยัน') === 'รอ ศน. ยืนยัน' &&
+      (isAdminUser || r.supervisorUid === currentUserUid)
+  );
+
+  const displayedRecords =
+    filterMode === 'pending' && (!isTeacherView || isAdminUser)
+      ? pendingIncomingRecords
+      : state.coachingRecords;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -974,7 +1112,7 @@ export const CoachingRecordScreen: React.FC<{
             บันทึกการนิเทศและ Coaching (Coaching Record)
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            บันทึกข้อตกลงร่วมกันและกำลังใจจากการสนทนาคู่คิด ไม่ใช่แบบประเมินคะแนน
+            บันทึกข้อตกลงร่วมกันและนัดหมายกับศึกษานิเทศก์ในระบบ (เห็นได้เฉพาะผู้ส่งนัดและ ศน. ที่เลือกเท่านั้น)
           </p>
         </div>
         <button
@@ -992,6 +1130,39 @@ export const CoachingRecordScreen: React.FC<{
           บันทึก / นัดหมาย Coaching
         </button>
       </div>
+
+      {(!isTeacherView || isAdminUser) && pendingIncomingRecords.length > 0 && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-amber-950">
+                แจ้งเตือน: มีคำขอนัดหมายจากครู {pendingIncomingRecords.length} รายการ รอคุณตอบรับหรือปฏิเสธ
+              </p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                เฉพาะศึกษานิเทศก์ที่ครูระบุชื่อเท่านั้นที่มองเห็นคำขอนัดหมายนี้ สามารถกดตอบรับหรือปฏิเสธได้ทันที
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFilterMode(filterMode === 'pending' ? 'all' : 'pending')}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                filterMode === 'pending'
+                  ? 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
+                  : 'bg-amber-600 text-white hover:bg-amber-700'
+              }`}
+            >
+              {filterMode === 'pending'
+                ? 'แสดงรายการทั้งหมด'
+                : `ดูเฉพาะรอตอบรับ (${pendingIncomingRecords.length})`}
+            </button>
+          </div>
+        </div>
+      )}
 
       {showForm && (
         <form onSubmit={handleSubmit} className="rounded-2xl bg-white border border-emerald-200 p-5 space-y-4">
@@ -1018,7 +1189,7 @@ export const CoachingRecordScreen: React.FC<{
             </div>
           </div>
 
-          {/* Row 1: Teacher, Supervisor Assignee, Format */}
+          {/* Row 1: Teacher, Supervisor Assignee (Strict DB Select), Format */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1040,16 +1211,59 @@ export const CoachingRecordScreen: React.FC<{
               </datalist>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                ชื่อคู่คิดนิเทศ / ศน. ผู้รับนัด
-              </label>
-              <input
-                type="text"
-                value={supervisorName}
-                onChange={(e) => setSupervisorName(e.target.value)}
-                placeholder="เช่น ศน.ดร.ธนากร รักษ์พัฒนา"
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  ชื่อคู่คิดนิเทศ / ศน. ผู้รับนัด *
+                </label>
+                {onRefreshSupervisors && (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshSupervisors()}
+                    disabled={loadingSupervisors}
+                    className="text-[11px] font-medium text-sky-700 hover:underline inline-flex items-center gap-1 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${loadingSupervisors ? 'animate-spin' : ''}`}
+                    />
+                    รีเฟรชรายชื่อ
+                  </button>
+                )}
+              </div>
+              <select
+                required
+                value={supervisorUid}
+                onChange={(e) => {
+                  const nextUid = e.target.value;
+                  setSupervisorUid(nextUid);
+                  const matched = supervisors.find((s) => s.uid === nextUid);
+                  setSupervisorName(matched?.displayName || '');
+                }}
+                disabled={loadingSupervisors && supervisors.length === 0}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
-              />
+              >
+                <option value="">
+                  {loadingSupervisors
+                    ? 'กำลังดึงรายชื่อศึกษานิเทศก์ในระบบ...'
+                    : supervisors.length === 0
+                      ? 'ยังไม่มีรายชื่อศึกษานิเทศก์ในระบบ'
+                      : '-- เลือกศึกษานิเทศก์ในระบบ --'}
+                </option>
+                {supervisors.map((sup) => (
+                  <option key={sup.uid} value={sup.uid}>
+                    {sup.displayName} · {sup.schoolName} (
+                    {sup.role === 'admin' ? 'ผู้ดูแลระบบ / ศน.' : 'ศึกษานิเทศก์'})
+                  </option>
+                ))}
+              </select>
+              {!loadingSupervisors && supervisors.length === 0 && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  ยังไม่มีสมาชิกหมวดศึกษานิเทศก์ในฐานข้อมูล กรุณาให้ ศน. เข้าสู่ระบบหรือให้แอดมินกำหนดสิทธิ์ก่อน
+                </p>
+              )}
+              <p className="mt-1 text-[11px] text-slate-500 flex items-center gap-1">
+                <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
+                ส่งตรงและเห็นได้เฉพาะคุณกับ ศน. ที่เลือกเท่านั้น
+              </p>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">รูปแบบ</label>
@@ -1323,14 +1537,14 @@ export const CoachingRecordScreen: React.FC<{
             </button>
             <button
               type="submit"
-              disabled={submitting || prepFileReading}
+              disabled={submitting || prepFileReading || !supervisorUid}
               className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center gap-1.5"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               {editingRecordId
                 ? 'บันทึกการแก้ไข'
                 : isScheduledMode
-                  ? 'บันทึกนัดหมายล่วงหน้า'
+                  ? 'ส่งนัดหมายถึง ศน.'
                   : 'บันทึก Coaching'}
             </button>
           </div>
@@ -1338,16 +1552,19 @@ export const CoachingRecordScreen: React.FC<{
       )}
 
       <div className="space-y-4">
-        {state.coachingRecords.length === 0 ? (
+        {displayedRecords.length === 0 ? (
           <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-xs text-slate-500">
-            ยังไม่มีบันทึกหรือนัดหมาย Coaching — กดปุ่ม “บันทึก / นัดหมาย Coaching” ด้านบนเพื่อเริ่มต้น
+            {filterMode === 'pending'
+              ? 'ไม่มีคำขอนัดหมายที่รอการตอบรับในขณะนี้'
+              : 'ยังไม่มีบันทึกหรือนัดหมาย Coaching — กดปุ่ม “บันทึก / นัดหมาย Coaching” ด้านบนเพื่อเริ่มต้น'}
           </div>
         ) : (
-          state.coachingRecords.map((rec) => {
+          displayedRecords.map((rec) => {
             const isScheduled = rec.status === 'นัดหมายล่วงหน้า';
             const isFollowedUp = rec.status === 'ติดตามผลแล้ว';
             const isDone = rec.status === 'ดำเนินการแล้ว' || rec.status === 'บันทึกแล้ว';
             const isCompleting = completingRecordId === rec.id;
+            const isDeclining = decliningRecordId === rec.id;
             const isEditingFollowUp = editingFollowUpId === rec.id;
             const safeMeetingUrl = toSafeExternalUrl(rec.meetingLink);
             const safePrepUrl = toSafeExternalUrl(rec.prepLink);
@@ -1356,6 +1573,12 @@ export const CoachingRecordScreen: React.FC<{
                 (rec.prepAttachmentChunkCount && rec.prepAttachmentChunkCount > 0)
             );
             const confirmStatus = rec.appointmentConfirmation || 'รอ ศน. ยืนยัน';
+            const userCanConfirm = canCurrentUserConfirm(rec);
+            const isIncomingToMe = Boolean(
+              currentUserUid &&
+                rec.supervisorUid === currentUserUid &&
+                rec.createdByUid !== currentUserUid
+            );
 
             return (
               <div key={rec.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
@@ -1381,9 +1604,14 @@ export const CoachingRecordScreen: React.FC<{
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1 text-slate-600">
                           <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                          ศน./คู่คิด: {rec.supervisorName}
+                          ศน. ผู้รับนัด: {rec.supervisorName}
                         </span>
                       </>
+                    )}
+                    {isIncomingToMe && (
+                      <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 font-semibold text-[11px]">
+                        นัดหมายที่ส่งถึงคุณ
+                      </span>
                     )}
                   </div>
 
@@ -1393,10 +1621,13 @@ export const CoachingRecordScreen: React.FC<{
                         className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${
                           confirmStatus === 'ยืนยันแล้ว'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                            : confirmStatus === 'ปฏิเสธนัดหมาย'
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
                         {confirmStatus}
+                        {rec.confirmedByName ? ` · ${rec.confirmedByName}` : ''}
                       </span>
                     )}
                     <span
@@ -1549,9 +1780,26 @@ export const CoachingRecordScreen: React.FC<{
                   </div>
                 )}
 
-                {/* Scheduled Appointment Controls: Convert to Completed + Confirm + Add to Calendar */}
+                {/* Scheduled Appointment Controls: Convert to Completed + Accept/Decline (Supervisor/Admin Only) + Add to Calendar */}
                 {isScheduled && (
                   <div className="pt-1 space-y-3">
+                    {confirmStatus === 'ปฏิเสธนัดหมาย' && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1">
+                        <p className="font-semibold flex items-center gap-1.5">
+                          <XCircle className="w-4 h-4 text-red-600 shrink-0" />
+                          นัดหมายนี้ถูกปฏิเสธโดย {rec.confirmedByName || rec.supervisorName}
+                        </p>
+                        {rec.rejectionReason && (
+                          <p className="text-red-700">เหตุผล / ข้อเสนอแนะ: {rec.rejectionReason}</p>
+                        )}
+                        {!userCanConfirm && onUpdateCoaching && (
+                          <p className="text-red-700">
+                            คุณสามารถกด “แก้ไข” เพื่อปรับวัน-เวลา หรือเปลี่ยน ศน. ผู้รับนัด แล้วส่งคำขอใหม่อีกครั้งได้
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {!isCompleting ? (
                       <div className="flex flex-wrap items-center gap-2">
                         {onUpdateCoaching && (
@@ -1564,16 +1812,48 @@ export const CoachingRecordScreen: React.FC<{
                             บันทึกผลหลังการพูดคุย
                           </button>
                         )}
-                        {onUpdateCoaching && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleConfirmation(rec)}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
-                          >
-                            <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                            {confirmStatus === 'ยืนยันแล้ว' ? 'เปลี่ยนเป็นรอ ศน. ยืนยัน' : 'ยืนยันนัดหมาย'}
-                          </button>
+
+                        {onUpdateCoaching && userCanConfirm && (
+                          <>
+                            {confirmStatus !== 'ยืนยันแล้ว' && (
+                              <button
+                                type="button"
+                                onClick={() => handleAcceptAppointment(rec)}
+                                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                                ตอบรับนัดหมาย
+                              </button>
+                            )}
+                            {confirmStatus !== 'ปฏิเสธนัดหมาย' && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDecline(rec)}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1.5"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                ปฏิเสธนัดหมาย
+                              </button>
+                            )}
+                            {confirmStatus !== 'รอ ศน. ยืนยัน' && (
+                              <button
+                                type="button"
+                                onClick={() => handleResetToPending(rec)}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5"
+                              >
+                                เปลี่ยนเป็นรอ ศน. ยืนยัน
+                              </button>
+                            )}
+                          </>
                         )}
+
+                        {!userCanConfirm && confirmStatus === 'รอ ศน. ยืนยัน' && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                            <Lock className="w-3 h-3" />
+                            รอ {rec.supervisorName || 'ศึกษานิเทศก์'} ตอบรับนัดหมาย
+                          </span>
+                        )}
+
                         <a
                           href={buildGoogleCalendarUrl(rec)}
                           target="_blank"
@@ -1592,7 +1872,46 @@ export const CoachingRecordScreen: React.FC<{
                           ปฏิทิน (.ics)
                         </button>
                       </div>
-                    ) : (
+                    ) : null}
+
+                    {isDeclining && userCanConfirm && (
+                      <form
+                        onSubmit={(e) => handleSubmitDecline(e, rec)}
+                        className="p-3.5 rounded-xl bg-red-50/70 border border-red-200 space-y-2.5"
+                      >
+                        <p className="text-xs font-bold text-red-900">
+                          ระบุเหตุผลหรือข้อเสนอวัน-เวลาใหม่ (ส่งแจ้งเตือนกลับไปยังครู {rec.teacherName})
+                        </p>
+                        <textarea
+                          rows={2}
+                          value={declineReason}
+                          onChange={(e) => setDeclineReason(e.target.value)}
+                          placeholder="เช่น ติดภารกิจนิเทศโรงเรียนอื่นช่วงบ่าย ขอเลื่อนเป็นวันถัดไปเวลา 13.30 น."
+                          className="w-full p-2.5 rounded-xl border border-red-200 bg-white text-xs sm:text-sm"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecliningRecordId(null);
+                              setDeclineReason('');
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                          >
+                            ยกเลิก
+                          </button>
+                          <button
+                            type="submit"
+                            className="min-h-[36px] px-4 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 inline-flex items-center gap-1.5"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            ยืนยันปฏิเสธนัดหมาย
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {isCompleting && (
                       <form
                         onSubmit={(e) => handleSaveCompleteTalk(e, rec)}
                         className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3"

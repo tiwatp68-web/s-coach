@@ -26,6 +26,7 @@ import {
   StoredPersonalRecord,
   UserWorkspaceProfile,
   adminAddAdminEmail,
+  adminBackfillSupervisorDirectory,
   adminDeleteAdminEmail,
   adminDeletePersonalRecord,
   adminDeletePlcPost,
@@ -185,6 +186,7 @@ export const AdminPortalScreen: React.FC<AdminPortalScreenProps> = ({
       setRecords(loadedRecords);
       setPlcPosts(loadedPlc);
       setAdminEmails(loadedAdmins);
+      adminBackfillSupervisorDirectory(loadedUsers).catch(() => undefined);
       if (loadedUsers.length > 0 && !recOwnerUid) {
         setRecOwnerUid(loadedUsers[0].uid);
       }
