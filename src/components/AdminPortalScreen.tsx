@@ -62,6 +62,7 @@ const RECORD_TYPE_LABELS: Record<PersonalRecordType, string> = {
   supervision_plan: 'แผนการนิเทศ',
   coaching_record: 'บันทึก Coaching',
   portfolio_item: 'ผลงานในแฟ้มดิจิทัล',
+  certificate: 'เกียรติบัตรภายนอก',
   report_note: 'บันทึกสรุป',
   plc_bookmark: 'รายการที่บันทึกจาก PLC',
 };
@@ -99,6 +100,9 @@ function getRecordSubtitle(rec: StoredPersonalRecord): string {
   }
   if (rec.recordType === 'portfolio_item') {
     return `${String(p.category || '')} · ${String(p.note || '')}`.trim();
+  }
+  if (rec.recordType === 'certificate') {
+    return `${String(p.issuer || '')} · ${String(p.hours || 0)} ชั่วโมง · ${String(p.date || '')}`.trim();
   }
   return JSON.stringify(p).slice(0, 120);
 }

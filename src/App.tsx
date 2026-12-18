@@ -26,8 +26,10 @@ import {
   fetchUserWorkspaceProfile,
   PRIMARY_ADMIN_EMAIL,
   signOutGoogle,
+  updateUserProfilePhoto,
   UserWorkspaceProfile,
 } from './firebase';
+import { processImageForPdpa } from './utils/pdpaImage';
 import { ScreenId, UserRole, TeachingLog } from './types';
 import { ROLE_PROFILES } from './data/initialState';
 import { useCoachStore } from './store/useCoachStore';
@@ -120,6 +122,7 @@ interface AuthenticatedWorkspaceProps {
   adminSessionToken: string | null;
   onAdminTokenVerified: (token: string) => void;
   onClearAdminToken: () => void;
+  onProfilePhotoUpdated: (photoURL: string) => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -129,6 +132,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   adminSessionToken,
   onAdminTokenVerified,
   onClearAdminToken,
+  onProfilePhotoUpdated,
   onSignOut,
 }) => {
   const displayName = userProfile.displayName || authUser.displayName || 'ผู้ใช้งาน S-COACH AI';
@@ -151,15 +155,36 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     loadingRecords,
     toggleMilestone,
     addGoal,
+    updateGoal,
+    deleteGoal,
     addTeachingLog,
+    updateTeachingLog,
+    deleteTeachingLog,
     addSupervisionPlan,
+    updateSupervisionPlan,
+    deleteSupervisionPlan,
     addCoachingRecord,
+    updateCoachingRecord,
+    deleteCoachingRecord,
+    loadCoachingAttachmentBlobUrl,
+    updateCoachingFollowUp,
     addPlcPost,
+    updatePlcPost,
+    deletePlcPost,
     toggleLikePlcPost,
     toggleSavePlcPost,
     addPlcComment,
+    updatePlcComment,
+    deletePlcComment,
     addPortfolioItem,
+    updatePortfolioItem,
+    deletePortfolioItem,
+    loadPortfolioAttachmentBlobUrl,
+    addCertificate,
+    updateCertificate,
+    deleteCertificate,
     addAiMessages,
+    deleteAiMessage,
     updatePrivacySetting,
     resetDemoData,
     refreshSharedPlc,
@@ -226,10 +251,22 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     };
   }, [isAdminUser, activeScreen, adminSessionToken, onClearAdminToken]);
 
-  const visibleMenus = useMemo(
-    () => ALL_MAIN_MENUS.filter((m) => m.id !== 'admin_portal' || isAdminUser),
-    [isAdminUser]
-  );
+  const visibleMenus = useMemo(() => {
+    const filtered = ALL_MAIN_MENUS.filter((m) => {
+      if (m.id === 'admin_portal' && !isAdminUser) return false;
+      if (
+        (m.id === 'supervision_plan' || m.id === 'coaching_record') &&
+        state.role === 'teacher'
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return filtered.map((item, idx) => ({
+      ...item,
+      num: String(idx + 1).padStart(2, '0'),
+    }));
+  }, [isAdminUser, state.role]);
 
   const handleSignOutClick = async () => {
     setSigningOut(true);
@@ -238,6 +275,18 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     } finally {
       setSigningOut(false);
     }
+  };
+
+  const handleUploadProfilePhoto = async (file: File) => {
+    const compressedDataUrl = await processImageForPdpa(file);
+    const savedUrl = await updateUserProfilePhoto(authUser.uid, compressedDataUrl);
+    onProfilePhotoUpdated(savedUrl);
+  };
+
+  const handleResetProfilePhoto = async () => {
+    const googleUrl = (authUser.photoURL || '').slice(0, 500);
+    const savedUrl = await updateUserProfilePhoto(authUser.uid, googleUrl);
+    onProfilePhotoUpdated(savedUrl);
   };
 
   const fallbackProfile = ROLE_PROFILES[state.role];
@@ -286,13 +335,33 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           />
         );
       case 'supervision_plan':
-        return <SupervisionPlanScreen state={state} onAddPlan={addSupervisionPlan} />;
+        return state.role === 'teacher' ? (
+          <DashboardScreen
+            state={state}
+            onNavigate={handleNavigate}
+            onAskAiPreset={handleAskAiPreset}
+            authenticatedUser={{
+              displayName,
+              photoURL: displayAvatar,
+              schoolName: displaySchool,
+            }}
+          />
+        ) : (
+          <SupervisionPlanScreen
+            state={state}
+            onAddPlan={addSupervisionPlan}
+            onUpdatePlan={updateSupervisionPlan}
+            onDeletePlan={deleteSupervisionPlan}
+          />
+        );
       case 'growth_goals':
         return (
           <GrowthGoalsScreen
             state={state}
             onToggleMilestone={toggleMilestone}
             onAddGoal={addGoal}
+            onUpdateGoal={updateGoal}
+            onDeleteGoal={deleteGoal}
           />
         );
       case 'teaching_log':
@@ -300,6 +369,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           <TeachingLogScreen
             state={state}
             onAddLog={addTeachingLog}
+            onUpdateLog={updateTeachingLog}
+            onDeleteLog={deleteTeachingLog}
             onReflectWithAi={handleReflectWithAi}
           />
         );
@@ -310,6 +381,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             initialPrompt={aiPresetPrompt}
             onClearInitialPrompt={() => setAiPresetPrompt('')}
             onAddAiMessages={addAiMessages}
+            onDeleteMessage={deleteAiMessage}
             onSaveToPortfolio={addPortfolioItem}
           />
         );
@@ -319,6 +391,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             state={state}
             currentUserName={displayName}
             onAddCoaching={addCoachingRecord}
+            onUpdateCoaching={updateCoachingRecord}
+            onDeleteCoaching={deleteCoachingRecord}
+            onLoadCoachingAttachment={loadCoachingAttachmentBlobUrl}
+            onUpdateFollowUp={updateCoachingFollowUp}
           />
         );
       case 'plc':
@@ -326,10 +402,15 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           <PlcCommunityScreen
             state={state}
             currentUserName={displayName}
+            currentUserUid={authUser.uid}
             onAddPost={addPlcPost}
+            onUpdatePost={updatePlcPost}
+            onDeletePost={deletePlcPost}
             onToggleLike={toggleLikePlcPost}
             onToggleSave={toggleSavePlcPost}
             onAddComment={addPlcComment}
+            onUpdateComment={updatePlcComment}
+            onDeleteComment={deletePlcComment}
           />
         );
       case 'passport':
@@ -338,6 +419,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             state={state}
             currentUserName={displayName}
             onAddPortfolio={addPortfolioItem}
+            onUpdatePortfolio={updatePortfolioItem}
+            onDeletePortfolio={deletePortfolioItem}
+            onLoadPortfolioAttachment={loadPortfolioAttachmentBlobUrl}
+            onAddCertificate={addCertificate}
+            onUpdateCertificate={updateCertificate}
+            onDeleteCertificate={deleteCertificate}
           />
         );
       case 'trust_center':
@@ -352,6 +439,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         return (
           <ProfileScreen
             state={state}
+            currentUserUid={authUser.uid}
             userInfo={{
               displayName,
               email: authUser.email || '',
@@ -359,8 +447,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               schoolName: displaySchool,
               roleLabel: fallbackProfile.title,
             }}
+            hasCustomPhoto={Boolean(userProfile.photoURL?.startsWith('data:image/'))}
+            onUploadProfilePhoto={handleUploadProfilePhoto}
+            onResetProfilePhoto={authUser.photoURL ? handleResetProfilePhoto : undefined}
             onNavigate={handleNavigate}
             onToggleSavePlc={toggleSavePlcPost}
+            onDeletePlcPost={deletePlcPost}
             onSignOut={handleSignOutClick}
             signingOut={signingOut}
           />
@@ -441,9 +533,15 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <button
             onClick={() => handleNavigate('dashboard')}
-            className="text-lg font-bold tracking-tight text-sky-700 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-sky-700 whitespace-nowrap shrink-0"
           >
-            S-COACH AI
+            <img
+              src="/app-logo.png"
+              alt="S-COACH AI"
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 object-contain shrink-0"
+            />
+            <span>S-COACH AI</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
@@ -594,7 +692,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               </div>
               <button
                 onClick={() => setMobileMenuOpen(true)}
-                aria-label="เปิดเมนูทั้งหมด 9 หน้า"
+                aria-label={`เปิดเมนูทั้งหมด ${visibleMenus.length} หน้า`}
                 className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center"
               >
                 <Menu className="w-5 h-5" />
@@ -838,7 +936,13 @@ function ScoachAuthGate() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-4">
-        <Loader2 className="w-8 h-8 text-sky-600 animate-spin" />
+        <img
+          src="/app-logo.png"
+          alt="S-COACH AI"
+          referrerPolicy="no-referrer"
+          className="w-16 h-16 object-contain"
+        />
+        <Loader2 className="w-6 h-6 text-sky-600 animate-spin" />
         <p className="text-sm font-medium text-slate-600">กำลังเชื่อมต่อระบบ S-COACH AI...</p>
       </div>
     );
@@ -856,6 +960,9 @@ function ScoachAuthGate() {
       adminSessionToken={adminSessionToken}
       onAdminTokenVerified={setAdminSessionToken}
       onClearAdminToken={handleClearAdminToken}
+      onProfilePhotoUpdated={(nextPhotoUrl) =>
+        setUserProfile((prev) => (prev ? { ...prev, photoURL: nextPhotoUrl } : prev))
+      }
       onSignOut={handleSignOut}
     />
   );

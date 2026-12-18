@@ -10,6 +10,7 @@ import {
   Check,
   FolderPlus,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import { AiMode, ScoachState, PortfolioItem } from '../types';
 
@@ -20,6 +21,7 @@ interface AiCoachScreenProps {
   onAddAiMessages: (
     msgs: Array<{ id: string; sender: 'user' | 'ai'; mode?: AiMode; text: string; timestamp: string }>
   ) => void;
+  onDeleteMessage?: (messageId: string) => void;
   onSaveToPortfolio: (item: Omit<PortfolioItem, 'id' | 'date'>) => void;
 }
 
@@ -41,6 +43,7 @@ export const AiCoachScreen: React.FC<AiCoachScreenProps> = ({
   initialPrompt,
   onClearInitialPrompt,
   onAddAiMessages,
+  onDeleteMessage,
   onSaveToPortfolio,
 }) => {
   const [selectedMode, setSelectedMode] = useState<AiMode>('active_learning');
@@ -49,6 +52,7 @@ export const AiCoachScreen: React.FC<AiCoachScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [confirmDeleteMsgId, setConfirmDeleteMsgId] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (initialPrompt) {
@@ -221,13 +225,29 @@ export const AiCoachScreen: React.FC<AiCoachScreenProps> = ({
                     : 'bg-white border border-slate-200 text-slate-800'
                 }`}
               >
-                <div className="flex items-center gap-2 text-xs mb-1.5 opacity-80">
-                  {msg.sender === 'ai' && <Bot className="w-3.5 h-3.5 text-sky-600" />}
-                  <span className="font-semibold">
-                    {msg.sender === 'user' ? 'คุณครู' : 'S-COACH AI'}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{msg.timestamp}</span>
+                <div className="flex items-center justify-between gap-2 text-xs mb-1.5 opacity-90">
+                  <div className="flex items-center gap-2">
+                    {msg.sender === 'ai' && <Bot className="w-3.5 h-3.5 text-sky-600" />}
+                    <span className="font-semibold">
+                      {msg.sender === 'user' ? 'คุณครู' : 'S-COACH AI'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{msg.timestamp}</span>
+                  </div>
+                  {onDeleteMessage && msg.id !== 'ai-welcome' && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteMsgId(msg.id)}
+                      aria-label="ลบข้อความนี้"
+                      className={`p-1 rounded-lg transition-colors ${
+                        msg.sender === 'user'
+                          ? 'text-sky-100 hover:bg-sky-700 hover:text-white'
+                          : 'text-slate-400 hover:bg-red-50 hover:text-red-600'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
                 <div className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</div>
 
@@ -297,6 +317,43 @@ export const AiCoachScreen: React.FC<AiCoachScreenProps> = ({
           </button>
         </form>
       </div>
+
+      {confirmDeleteMsgId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">ยืนยันลบข้อความสนทนา?</h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  คุณต้องการลบข้อความนี้ออกจากประวัติการสนทนากับ AI Teaching Coach ใช่หรือไม่
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteMsgId(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteMessage?.(confirmDeleteMsgId);
+                  setConfirmDeleteMsgId(null);
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700"
+              >
+                ยืนยันลบข้อความ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

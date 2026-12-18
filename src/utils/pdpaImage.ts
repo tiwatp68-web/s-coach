@@ -32,8 +32,8 @@ export async function processImageForPdpa(file: File): Promise<string> {
     throw new Error('รองรับเฉพาะไฟล์รูปภาพ JPG, PNG หรือ WebP เท่านั้น');
   }
 
-  if (file.size > 15 * 1024 * 1024) {
-    throw new Error('ไฟล์รูปภาพมีขนาดใหญ่เกิน 15 MB กรุณาเลือกภาพที่ขนาดเล็กลง');
+  if (file.size > 25 * 1024 * 1024) {
+    throw new Error('ไฟล์รูปภาพมีขนาดใหญ่เกิน 25 MB กรุณาเลือกภาพที่ขนาดเล็กลง');
   }
 
   const objectUrl = URL.createObjectURL(file);

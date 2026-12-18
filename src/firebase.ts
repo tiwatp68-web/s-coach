@@ -20,10 +20,11 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  onSnapshot,
   serverTimestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { PlcPost } from './types';
+import { CoachingRecord, PlcPost, SupervisorDirectoryEntry } from './types';
 import { isSafePlcImageDataUrl, MAX_PLC_IMAGES } from './utils/pdpaImage';
 
 const app = initializeApp(firebaseConfig);
@@ -121,6 +122,7 @@ export type PersonalRecordType =
   | 'supervision_plan'
   | 'coaching_record'
   | 'portfolio_item'
+  | 'certificate'
   | 'report_note'
   | 'plc_bookmark';
 
@@ -219,7 +221,7 @@ export async function signInWithGoogleForPersona(
     user.email?.split('@')[0] ||
     'ผู้ใช้งาน S-COACH'
   ).slice(0, 120);
-  const safePhotoUrl = (user.photoURL || '').slice(0, 500);
+  const safeGooglePhotoUrl = (user.photoURL || '').slice(0, 500);
 
   let existingSnap;
   try {
@@ -228,11 +230,19 @@ export async function signInWithGoogleForPersona(
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
 
+  const existingPhotoUrl =
+    existingSnap && existingSnap.exists() && typeof existingSnap.data().photoURL === 'string'
+      ? (existingSnap.data().photoURL as string)
+      : '';
+  const effectivePhotoUrl = existingPhotoUrl.startsWith('data:image/')
+    ? existingPhotoUrl
+    : safeGooglePhotoUrl;
+
   try {
     if (existingSnap && existingSnap.exists()) {
       await updateDoc(userDocRef, {
         displayName: safeDisplayName,
-        photoURL: safePhotoUrl,
+        photoURL: effectivePhotoUrl,
         persona,
         schoolName: effectiveSchool,
         updatedAt: serverTimestamp(),
@@ -241,7 +251,7 @@ export async function signInWithGoogleForPersona(
       await setDoc(userDocRef, {
         uid: user.uid,
         displayName: safeDisplayName,
-        photoURL: safePhotoUrl,
+        photoURL: effectivePhotoUrl,
         persona,
         schoolName: effectiveSchool,
         createdAt: serverTimestamp(),
@@ -268,16 +278,54 @@ export async function signInWithGoogleForPersona(
     }
   }
 
+  // Keep registered supervisor/admin directory synchronized
+  try {
+    await syncSupervisorDirectoryEntry({
+      uid: user.uid,
+      displayName: safeDisplayName,
+      photoURL: effectivePhotoUrl,
+      persona,
+      schoolName: effectiveSchool,
+    });
+  } catch (err) {
+    console.warn('Supervisor directory sync skipped:', err);
+  }
+
   return {
     user,
     profile: {
       uid: user.uid,
       displayName: safeDisplayName,
-      photoURL: safePhotoUrl,
+      photoURL: effectivePhotoUrl,
       persona,
       schoolName: effectiveSchool,
     },
   };
+}
+
+function sanitizeProfilePhotoUrl(url: string): string {
+  const trimmed = url.trim();
+  if (trimmed.length <= 500) return trimmed;
+  if (isSafePlcImageDataUrl(trimmed)) return trimmed;
+  return url.trim().slice(0, 500);
+}
+
+export async function updateUserProfilePhoto(
+  uid: string,
+  photoURL: string
+): Promise<string> {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${safeUid}`;
+  const safePhotoUrl = sanitizeProfilePhotoUrl(photoURL);
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      photoURL: safePhotoUrl,
+      updatedAt: serverTimestamp(),
+    });
+    return safePhotoUrl;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function fetchUserWorkspaceProfile(
@@ -396,6 +444,142 @@ export async function upsertUserPersonalRecord(
   }
 }
 
+export async function deleteUserFileChunks(
+  uid: string,
+  fileId: string
+): Promise<void> {
+  const safeFileId = fileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${uid}/fileChunks`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'fileChunks'),
+      where('ownerUid', '==', uid),
+      where('fileId', '==', safeFileId),
+      limit(45)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    await Promise.all(
+      snap.docs.map((d) =>
+        deleteDoc(doc(db, 'users', uid, 'fileChunks', d.id)).catch(() => undefined)
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteUserPersonalRecord(
+  uid: string,
+  recordId: string,
+  deleteAssociatedChunks = false
+): Promise<void> {
+  const safeId = recordId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${uid}/records/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'records', safeId));
+    if (deleteAssociatedChunks) {
+      await deleteUserFileChunks(uid, safeId).catch(() => undefined);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export const PORTFOLIO_CHUNK_RAW_BYTES = 696321; // divisible by 3, ~680 KB raw -> ~928 KB base64 (< 1 MiB Firestore limit)
+export const MAX_PORTFOLIO_CHUNKED_FILE_BYTES = 20 * 1024 * 1024; // 20 MB
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    const slice = bytes.subarray(i, i + step);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function saveUserFileChunks(
+  uid: string,
+  fileId: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<number> {
+  const safeFileId = fileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const totalChunks = Math.max(1, Math.ceil(bytes.length / PORTFOLIO_CHUNK_RAW_BYTES));
+
+  for (let idx = 0; idx < totalChunks; idx += 3) {
+    const batchIndices = [idx, idx + 1, idx + 2].filter((n) => n < totalChunks);
+    await Promise.all(
+      batchIndices.map(async (chunkIndex) => {
+        const start = chunkIndex * PORTFOLIO_CHUNK_RAW_BYTES;
+        const end = Math.min(bytes.length, start + PORTFOLIO_CHUNK_RAW_BYTES);
+        const chunkData = uint8ArrayToBase64(bytes.subarray(start, end));
+        const chunkId = `${safeFileId}_c${chunkIndex}`;
+        const path = `users/${uid}/fileChunks/${chunkId}`;
+        try {
+          await setDoc(doc(db, 'users', uid, 'fileChunks', chunkId), {
+            id: chunkId,
+            ownerUid: uid,
+            fileId: safeFileId,
+            chunkIndex,
+            data: chunkData,
+            createdAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, path);
+        }
+      })
+    );
+    const done = Math.min(totalChunks, idx + 3);
+    onProgress?.(Math.round((done / totalChunks) * 100));
+  }
+
+  return totalChunks;
+}
+
+export async function loadUserFileAsBlobUrl(
+  uid: string,
+  fileId: string,
+  mimeType = 'application/octet-stream'
+): Promise<string> {
+  const safeFileId = fileId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${uid}/fileChunks`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'fileChunks'),
+      where('ownerUid', '==', uid),
+      where('fileId', '==', safeFileId),
+      limit(45)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      throw new Error('ไม่พบข้อมูลไฟล์ในระบบ');
+    }
+    const sorted = snap.docs
+      .map((d) => d.data() as { chunkIndex: number; data: string })
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+
+    const parts = sorted.map((c) => base64ToUint8Array(c.data));
+    const blob = new Blob(parts, { type: mimeType });
+    return URL.createObjectURL(blob);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function loadSharedPlcPosts(): Promise<PlcPost[]> {
   const path = 'plcPosts';
   try {
@@ -414,6 +598,7 @@ export async function loadSharedPlcPosts(): Promise<PlcPost[]> {
 
       return {
         id: data.id as string,
+        authorUid: typeof data.authorUid === 'string' ? data.authorUid : undefined,
         author: data.author as string,
         school: data.school as string,
         group: data.group as string,
@@ -467,6 +652,53 @@ export async function createSharedPlcPost(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateUserPlcPost(
+  postId: string,
+  updates: {
+    title: string;
+    summary: string;
+    group: string;
+    category: PlcPost['category'];
+    images: string[];
+    pdpaConfirmed: boolean;
+  }
+): Promise<void> {
+  const safeId = postId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `plcPosts/${safeId}`;
+  const safeImages = updates.images.filter((img) => isSafePlcImageDataUrl(img)).slice(0, MAX_PLC_IMAGES);
+  const pdpaConfirmed = safeImages.length > 0 ? Boolean(updates.pdpaConfirmed) : true;
+  if (safeImages.length > 0 && !pdpaConfirmed) {
+    throw new Error('PDPA_CONFIRMATION_REQUIRED');
+  }
+  try {
+    const snap = await getDoc(doc(db, 'plcPosts', safeId));
+    if (!snap.exists()) return;
+    await updateDoc(doc(db, 'plcPosts', safeId), {
+      title: updates.title.trim().slice(0, 200),
+      summary: updates.summary.trim().slice(0, 3000),
+      group: updates.group.trim().slice(0, 80),
+      category: updates.category,
+      images: safeImages,
+      pdpaConfirmed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteUserPlcPost(postId: string): Promise<void> {
+  const safeId = postId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `plcPosts/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'plcPosts', safeId));
+    if (!snap.exists()) return;
+    await deleteDoc(doc(db, 'plcPosts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -524,12 +756,13 @@ export async function adminSaveUserProfile(
   const safeUid = profile.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `users/${safeUid}`;
   const docRef = doc(db, 'users', safeUid);
+  const safeAdminPhotoUrl = sanitizeProfilePhotoUrl(profile.photoURL);
   try {
     if (isNew) {
       await setDoc(docRef, {
         uid: safeUid,
         displayName: profile.displayName.trim().slice(0, 120),
-        photoURL: profile.photoURL.trim().slice(0, 500),
+        photoURL: safeAdminPhotoUrl,
         persona: profile.persona,
         schoolName: profile.schoolName.trim().slice(0, 150),
         createdAt: serverTimestamp(),
@@ -538,7 +771,7 @@ export async function adminSaveUserProfile(
     } else {
       await updateDoc(docRef, {
         displayName: profile.displayName.trim().slice(0, 120),
-        photoURL: profile.photoURL.trim().slice(0, 500),
+        photoURL: safeAdminPhotoUrl,
         persona: profile.persona,
         schoolName: profile.schoolName.trim().slice(0, 150),
         updatedAt: serverTimestamp(),
@@ -558,6 +791,13 @@ export async function adminSaveUserProfile(
         { merge: false }
       );
     }
+
+    await syncSupervisorDirectoryEntry({
+      ...profile,
+      uid: safeUid,
+      displayName: profile.displayName.trim().slice(0, 120),
+      schoolName: profile.schoolName.trim().slice(0, 150),
+    }).catch(() => undefined);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -574,6 +814,17 @@ export async function adminUpdateUserPersona(
       persona,
       updatedAt: serverTimestamp(),
     });
+    const snap = await getDoc(doc(db, 'users', safeUid));
+    if (snap.exists()) {
+      const d = snap.data();
+      await syncSupervisorDirectoryEntry({
+        uid: safeUid,
+        displayName: String(d.displayName || 'ผู้ใช้งาน S-COACH'),
+        photoURL: String(d.photoURL || ''),
+        persona,
+        schoolName: String(d.schoolName || 'S-COACH AI'),
+      }).catch(() => undefined);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -583,6 +834,7 @@ export async function adminDeleteUserProfile(uid: string): Promise<void> {
   const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `users/${safeUid}`;
   try {
+    await deleteDoc(doc(db, 'supervisors', safeUid)).catch(() => undefined);
     await deleteDoc(doc(db, 'users', safeUid, 'private', 'contact')).catch(() => undefined);
     await deleteDoc(doc(db, 'users', safeUid));
   } catch (error) {
@@ -705,6 +957,382 @@ export async function adminDeletePlcPost(postId: string): Promise<void> {
   const path = `plcPosts/${safeId}`;
   try {
     await deleteDoc(doc(db, 'plcPosts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncSupervisorDirectoryEntry(
+  profile: UserWorkspaceProfile,
+  options?: { keepIfTeacher?: boolean }
+): Promise<void> {
+  const safeUid = profile.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const supRef = doc(db, 'supervisors', safeUid);
+  if (profile.persona === 'supervisor' || profile.persona === 'admin') {
+    await setDoc(supRef, {
+      uid: safeUid,
+      displayName: (profile.displayName || 'ศึกษานิเทศก์').trim().slice(0, 120),
+      schoolName: (profile.schoolName || 'S-COACH AI').trim().slice(0, 150),
+      role: profile.persona,
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+
+  if (!options?.keepIfTeacher) {
+    await deleteDoc(supRef).catch(() => undefined);
+  }
+}
+
+export async function listRegisteredSupervisors(): Promise<SupervisorDirectoryEntry[]> {
+  const path = 'supervisors';
+  try {
+    const q = query(
+      collection(db, 'supervisors'),
+      where('role', 'in', ['supervisor', 'admin']),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || ''),
+          schoolName: String(data.schoolName || ''),
+          role: data.role === 'admin' ? ('admin' as const) : ('supervisor' as const),
+        };
+      })
+      .filter((s) => s.uid && s.displayName)
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminBackfillSupervisorDirectory(
+  users: UserWorkspaceProfile[]
+): Promise<void> {
+  const eligible = users.filter((u) => u.persona === 'supervisor' || u.persona === 'admin');
+  await Promise.all(
+    eligible.map((u) => syncSupervisorDirectoryEntry(u).catch(() => undefined))
+  );
+}
+
+function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
+  const raw: Record<string, unknown> = {
+    date: (rec.date || 'วันนี้').slice(0, 60),
+    format: rec.format || 'สนทนาสะท้อนคิด',
+    topic: (rec.topic || 'ประเด็นร่วมพัฒนา').slice(0, 300),
+    sharedAgreement: rec.sharedAgreement || '',
+    encouragementNote: rec.encouragementNote || '',
+    appointmentDateIso: rec.appointmentDateIso,
+    appointmentTime: rec.appointmentTime,
+    prepNote: rec.prepNote,
+    locationOrClassroom: rec.locationOrClassroom,
+    meetingLink: rec.meetingLink,
+    prepLink: rec.prepLink,
+    prepAttachmentDataUrl: rec.prepAttachmentDataUrl,
+    prepAttachmentFileName: rec.prepAttachmentFileName,
+    prepAttachmentMimeType: rec.prepAttachmentMimeType,
+    prepAttachmentSizeBytes: rec.prepAttachmentSizeBytes,
+    prepAttachmentChunkCount: rec.prepAttachmentChunkCount,
+    followUpOutcome: rec.followUpOutcome,
+    followUpNote: rec.followUpNote,
+    followUpDate: rec.followUpDate,
+  };
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v !== undefined) cleaned[k] = v;
+  }
+  return cleaned;
+}
+
+function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
+  const p = (data.payload as Record<string, unknown>) || {};
+  return {
+    id: String(data.id || ''),
+    createdByUid: typeof data.createdByUid === 'string' ? data.createdByUid : undefined,
+    supervisorUid: typeof data.supervisorUid === 'string' ? data.supervisorUid : undefined,
+    supervisorName: String(data.supervisorName || ''),
+    supervisorRole: data.supervisorRole === 'admin' ? 'admin' : 'supervisor',
+    teacherName: String(data.teacherName || ''),
+    schoolName: String(data.schoolName || ''),
+    status: (data.status as CoachingRecord['status']) || 'นัดหมายล่วงหน้า',
+    appointmentConfirmation:
+      data.appointmentConfirmation === 'ยืนยันแล้ว' ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน',
+    confirmedByUid:
+      typeof data.confirmedByUid === 'string' && data.confirmedByUid
+        ? data.confirmedByUid
+        : undefined,
+    confirmedByName:
+      typeof data.confirmedByName === 'string' && data.confirmedByName
+        ? data.confirmedByName
+        : undefined,
+    date: String(p.date || 'วันนี้'),
+    format: (p.format as CoachingRecord['format']) || 'สนทนาสะท้อนคิด',
+    topic: String(p.topic || ''),
+    sharedAgreement: String(p.sharedAgreement || ''),
+    encouragementNote: String(p.encouragementNote || ''),
+    appointmentDateIso:
+      typeof p.appointmentDateIso === 'string' ? p.appointmentDateIso : undefined,
+    appointmentTime: typeof p.appointmentTime === 'string' ? p.appointmentTime : undefined,
+    prepNote: typeof p.prepNote === 'string' ? p.prepNote : undefined,
+    locationOrClassroom:
+      typeof p.locationOrClassroom === 'string' ? p.locationOrClassroom : undefined,
+    meetingLink: typeof p.meetingLink === 'string' ? p.meetingLink : undefined,
+    prepLink: typeof p.prepLink === 'string' ? p.prepLink : undefined,
+    prepAttachmentDataUrl:
+      typeof p.prepAttachmentDataUrl === 'string' ? p.prepAttachmentDataUrl : undefined,
+    prepAttachmentFileName:
+      typeof p.prepAttachmentFileName === 'string' ? p.prepAttachmentFileName : undefined,
+    prepAttachmentMimeType:
+      typeof p.prepAttachmentMimeType === 'string' ? p.prepAttachmentMimeType : undefined,
+    prepAttachmentSizeBytes:
+      typeof p.prepAttachmentSizeBytes === 'number' ? p.prepAttachmentSizeBytes : undefined,
+    prepAttachmentChunkCount:
+      typeof p.prepAttachmentChunkCount === 'number' ? p.prepAttachmentChunkCount : undefined,
+    followUpOutcome: p.followUpOutcome as CoachingRecord['followUpOutcome'],
+    followUpNote: typeof p.followUpNote === 'string' ? p.followUpNote : undefined,
+    followUpDate: typeof p.followUpDate === 'string' ? p.followUpDate : undefined,
+  };
+}
+
+export function subscribeUserCoachingAppointments(
+  uid: string,
+  options: { isSupervisor?: boolean; isAdmin?: boolean },
+  onUpdate: (records: CoachingRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const createdMap = new Map<string, CoachingRecord>();
+  const assignedMap = new Map<string, CoachingRecord>();
+  const adminMap = new Map<string, CoachingRecord>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, CoachingRecord>();
+    for (const [k, v] of adminMap) merged.set(k, v);
+    for (const [k, v] of assignedMap) merged.set(k, v);
+    for (const [k, v] of createdMap) merged.set(k, v);
+    const list = Array.from(merged.values()).sort((a, b) => b.id.localeCompare(a.id));
+    onUpdate(list);
+  };
+
+  const unsubs: Array<() => void> = [];
+
+  if (options.isAdmin) {
+    const adminQ = query(collection(db, 'coachingAppointments'), limit(100));
+    unsubs.push(
+      onSnapshot(
+        adminQ,
+        (snap) => {
+          adminMap.clear();
+          snap.docs.forEach((d) => {
+            const rec = docToCoachingRecord(d.data() as Record<string, unknown>);
+            if (rec.id) adminMap.set(rec.id, rec);
+          });
+          emitMerged();
+        },
+        (err) => onError?.(err)
+      )
+    );
+  } else {
+    const createdQ = query(
+      collection(db, 'coachingAppointments'),
+      where('createdByUid', '==', uid),
+      limit(100)
+    );
+    unsubs.push(
+      onSnapshot(
+        createdQ,
+        (snap) => {
+          createdMap.clear();
+          snap.docs.forEach((d) => {
+            const rec = docToCoachingRecord(d.data() as Record<string, unknown>);
+            if (rec.id) createdMap.set(rec.id, rec);
+          });
+          emitMerged();
+        },
+        (err) => onError?.(err)
+      )
+    );
+
+    if (options.isSupervisor) {
+      const assignedQ = query(
+        collection(db, 'coachingAppointments'),
+        where('supervisorUid', '==', uid),
+        limit(100)
+      );
+      unsubs.push(
+        onSnapshot(
+          assignedQ,
+          (snap) => {
+            assignedMap.clear();
+            snap.docs.forEach((d) => {
+              const rec = docToCoachingRecord(d.data() as Record<string, unknown>);
+              if (rec.id) assignedMap.set(rec.id, rec);
+            });
+            emitMerged();
+          },
+          (err) => onError?.(err)
+        )
+      );
+    }
+  }
+
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
+}
+
+export async function saveSharedCoachingAppointment(
+  record: CoachingRecord,
+  createdByUid: string,
+  isCreate: boolean
+): Promise<void> {
+  const safeId = record.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  if (!record.supervisorUid) {
+    throw new Error('SUPERVISOR_SELECTION_REQUIRED');
+  }
+  const safeSupUid = record.supervisorUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `coachingAppointments/${safeId}`;
+  const docRef = doc(db, 'coachingAppointments', safeId);
+
+  const confirmation =
+    record.appointmentConfirmation === 'ยืนยันแล้ว' ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน';
+
+  const fields = {
+    supervisorUid: safeSupUid,
+    supervisorName: (record.supervisorName || 'ศึกษานิเทศก์').trim().slice(0, 120),
+    supervisorRole: record.supervisorRole === 'admin' ? 'admin' : 'supervisor',
+    teacherName: (record.teacherName || 'ครูผู้สอน').trim().slice(0, 120),
+    schoolName: (record.schoolName || 'โรงเรียนในเครือข่าย').trim().slice(0, 150),
+    status: record.status,
+    appointmentConfirmation: confirmation,
+    confirmedByUid:
+      confirmation === 'ยืนยันแล้ว' ? (record.confirmedByUid || '').slice(0, 128) : '',
+    confirmedByName:
+      confirmation === 'ยืนยันแล้ว' ? (record.confirmedByName || '').slice(0, 120) : '',
+    payload: buildCoachingPayloadMap(record),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isCreate) {
+      await setDoc(docRef, {
+        id: safeId,
+        createdByUid: (record.createdByUid || createdByUid).slice(0, 128),
+        ...fields,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const existing = await getDoc(docRef);
+      if (existing.exists()) {
+        await updateDoc(docRef, fields);
+      } else {
+        await setDoc(docRef, {
+          id: safeId,
+          createdByUid: (record.createdByUid || createdByUid).slice(0, 128),
+          ...fields,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveAppointmentFileChunks(
+  appointmentId: string,
+  ownerUid: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<number> {
+  const safeApptId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const totalChunks = Math.max(1, Math.ceil(bytes.length / PORTFOLIO_CHUNK_RAW_BYTES));
+
+  for (let idx = 0; idx < totalChunks; idx += 3) {
+    const batchIndices = [idx, idx + 1, idx + 2].filter((n) => n < totalChunks);
+    await Promise.all(
+      batchIndices.map(async (chunkIndex) => {
+        const start = chunkIndex * PORTFOLIO_CHUNK_RAW_BYTES;
+        const end = Math.min(bytes.length, start + PORTFOLIO_CHUNK_RAW_BYTES);
+        const chunkData = uint8ArrayToBase64(bytes.subarray(start, end));
+        const chunkId = `${safeApptId}_c${chunkIndex}`;
+        const path = `coachingAppointments/${safeApptId}/chunks/${chunkId}`;
+        try {
+          await setDoc(doc(db, 'coachingAppointments', safeApptId, 'chunks', chunkId), {
+            id: chunkId,
+            appointmentId: safeApptId,
+            ownerUid,
+            chunkIndex,
+            data: chunkData,
+            createdAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, path);
+        }
+      })
+    );
+    const done = Math.min(totalChunks, idx + 3);
+    onProgress?.(Math.round((done / totalChunks) * 100));
+  }
+
+  return totalChunks;
+}
+
+export async function loadAppointmentFileAsBlobUrl(
+  appointmentId: string,
+  mimeType = 'application/octet-stream'
+): Promise<string> {
+  const safeApptId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `coachingAppointments/${safeApptId}/chunks`;
+  try {
+    const q = query(collection(db, 'coachingAppointments', safeApptId, 'chunks'), limit(45));
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      throw new Error('ไม่พบข้อมูลไฟล์ในระบบ');
+    }
+    const sorted = snap.docs
+      .map((d) => d.data() as { chunkIndex: number; data: string })
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    const parts = sorted.map((c) => base64ToUint8Array(c.data));
+    const blob = new Blob(parts, { type: mimeType });
+    return URL.createObjectURL(blob);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteAppointmentFileChunks(appointmentId: string): Promise<void> {
+  const safeApptId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `coachingAppointments/${safeApptId}/chunks`;
+  try {
+    const q = query(collection(db, 'coachingAppointments', safeApptId, 'chunks'), limit(45));
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    await Promise.all(
+      snap.docs.map((d) =>
+        deleteDoc(doc(db, 'coachingAppointments', safeApptId, 'chunks', d.id)).catch(
+          () => undefined
+        )
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteSharedCoachingAppointment(appointmentId: string): Promise<void> {
+  const safeId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `coachingAppointments/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'coachingAppointments', safeId));
+    if (!snap.exists()) return;
+    await deleteAppointmentFileChunks(safeId).catch(() => undefined);
+    await deleteDoc(doc(db, 'coachingAppointments', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

@@ -76,18 +76,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         {/* Left Brand & Safe Space Column */}
         <div className="lg:col-span-5 relative bg-sky-900 text-white p-6 sm:p-8 flex flex-col justify-between min-h-[240px] lg:min-h-[620px]">
           <img
-            src={CLASSROOM_BANNER}
-            alt="ห้องเรียนแห่งการเรียนรู้ร่วมกัน S-COACH AI"
+            src="/assets/aistudio/f0f3c73c-3985-4f74-be1a-50551b489c54_a376ebe6.png"
+            alt="การนิเทศการศึกษา ร่วมคิด ร่วมพัฒนา S-COACH AI"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-sky-950/70 to-sky-900/50" />
 
-          <div className="relative z-10">
-            <p className="text-sm font-bold tracking-tight text-sky-200">S-COACH AI</p>
-            <p className="text-xs text-sky-100/90 mt-0.5">
-              Supervision & Coaching Intelligence Platform
-            </p>
+          <div className="relative z-10 flex items-center gap-3">
+            <img
+              src="/app-logo.png"
+              alt="S-COACH AI"
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 object-contain shrink-0"
+            />
+            <div>
+              <p className="text-sm font-bold tracking-tight text-sky-200">S-COACH AI</p>
+              <p className="text-xs text-sky-100/90 mt-0.5">
+                Supervision & Coaching Intelligence Platform
+              </p>
+            </div>
           </div>
 
           <div className="relative z-10 mt-8 space-y-3">
@@ -95,7 +103,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               พื้นที่ปลอดภัย เพื่อการเติบโตของครูและศึกษานิเทศก์
             </h1>
             <p className="text-sm text-slate-100 leading-relaxed">
-              ลดภาระงานเอกสาร เพิ่มพลังการสอน สร้างคุณค่าในวิชาชีพ ไม่จับผิด ไม่ตัดสิน และไม่จัดอันดับ
+              ร่วมคิด ร่วมพัฒนา สู่คุณภาพการศึกษาอย่างยั่งยืน
             </p>
             <div className="pt-2 flex items-center gap-2 text-xs text-emerald-300 font-medium">
               <ShieldCheck className="w-4 h-4 shrink-0" />

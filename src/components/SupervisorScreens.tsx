@@ -3,8 +3,27 @@ import {
   ClipboardList,
   Plus,
   CalendarClock,
+  CheckCircle2,
+  Sparkles,
+  AlertTriangle,
+  MessageSquarePlus,
+  MapPin,
+  Video,
+  UserCheck,
+  Paperclip,
+  Link2,
+  CalendarPlus,
+  Download,
+  Loader2,
+  FileText,
+  ExternalLink,
+  Clock,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { ScoachState, SupervisionPlan, CoachingRecord } from '../types';
+import { processImageForPdpa } from '../utils/pdpaImage';
+import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
 
 /* =========================================================
    02. Supervision Plan & Needs Analysis Screen
@@ -12,30 +31,72 @@ import { ScoachState, SupervisionPlan, CoachingRecord } from '../types';
 export const SupervisionPlanScreen: React.FC<{
   state: ScoachState;
   onAddPlan: (plan: Omit<SupervisionPlan, 'id'>) => void;
-}> = ({ state, onAddPlan }) => {
+  onUpdatePlan?: (planId: string, updates: Partial<Omit<SupervisionPlan, 'id'>>) => void;
+  onDeletePlan?: (planId: string) => void;
+}> = ({ state, onAddPlan, onUpdatePlan, onDeletePlan }) => {
   const [showForm, setShowForm] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [targetGroup, setTargetGroup] = useState('ครูกลุ่มสาระการเรียนรู้ (12 คน)');
   const [needIdentified, setNeedIdentified] = useState('');
   const [sharedGoal, setSharedGoal] = useState('');
+  const [methodsText, setMethodsText] = useState('Coaching แบบคู่คิด, วง PLC แลกเปลี่ยนเรียนรู้');
   const [tools, setTools] = useState('AI Teaching Assistant · แบบสะท้อนคิด 1 นาที');
+  const [period, setPeriod] = useState('ภาคเรียนที่ 2 / 2569');
+  const [status, setStatus] = useState<SupervisionPlan['status']>('วางแผนร่วมกัน');
+  const [confirmDeletePlan, setConfirmDeletePlan] = useState<SupervisionPlan | null>(null);
+
+  const resetPlanForm = () => {
+    setEditingPlanId(null);
+    setTitle('');
+    setTargetGroup('ครูกลุ่มสาระการเรียนรู้ (12 คน)');
+    setNeedIdentified('');
+    setSharedGoal('');
+    setMethodsText('Coaching แบบคู่คิด, วง PLC แลกเปลี่ยนเรียนรู้');
+    setTools('AI Teaching Assistant · แบบสะท้อนคิด 1 นาที');
+    setPeriod('ภาคเรียนที่ 2 / 2569');
+    setStatus('วางแผนร่วมกัน');
+  };
+
+  const handleStartEditPlan = (plan: SupervisionPlan) => {
+    setEditingPlanId(plan.id);
+    setTitle(plan.title);
+    setTargetGroup(plan.targetGroup);
+    setNeedIdentified(plan.needIdentified);
+    setSharedGoal(plan.sharedGoal);
+    setMethodsText(plan.methods.join(', '));
+    setTools(plan.tools);
+    setPeriod(plan.period);
+    setStatus(plan.status);
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !needIdentified.trim()) return;
-    onAddPlan({
+    const parsedMethods = methodsText
+      .split(/[,·]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload: Omit<SupervisionPlan, 'id'> = {
       title: title.trim(),
-      targetGroup: targetGroup.trim(),
+      targetGroup: targetGroup.trim() || 'กลุ่มเป้าหมายครูในเครือข่าย',
       needIdentified: needIdentified.trim(),
       sharedGoal: sharedGoal.trim() || 'ร่วมออกแบบและทดลองใช้ในห้องเรียนอย่างมั่นใจ',
-      methods: ['Coaching แบบคู่คิด', 'วง PLC แลกเปลี่ยนเรียนรู้'],
-      tools: tools.trim(),
-      period: 'ภาคเรียนที่ 2 / 2569',
-      status: 'วางแผนร่วมกัน',
-    });
-    setTitle('');
-    setNeedIdentified('');
-    setSharedGoal('');
+      methods: parsedMethods.length > 0 ? parsedMethods : ['Coaching แบบคู่คิด'],
+      tools: tools.trim() || 'AI Teaching Assistant · แบบสะท้อนคิด 1 นาที',
+      period: period.trim() || 'ภาคเรียนที่ 2 / 2569',
+      status,
+    };
+
+    if (editingPlanId && onUpdatePlan) {
+      onUpdatePlan(editingPlanId, payload);
+    } else {
+      onAddPlan(payload);
+    }
+    resetPlanForm();
     setShowForm(false);
   };
 
@@ -51,7 +112,16 @@ export const SupervisionPlanScreen: React.FC<{
           </p>
         </div>
         <button
-          onClick={() => setShowForm((v) => !v)}
+          type="button"
+          onClick={() => {
+            if (showForm) {
+              resetPlanForm();
+              setShowForm(false);
+            } else {
+              resetPlanForm();
+              setShowForm(true);
+            }
+          }}
           className="min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
@@ -97,9 +167,23 @@ export const SupervisionPlanScreen: React.FC<{
 
       {showForm && (
         <form onSubmit={handleSubmit} className="rounded-2xl bg-white border border-sky-200 p-5 space-y-4">
-          <h2 className="text-base font-semibold text-slate-900">สร้างแผนการนิเทศกัลยาณมิตรใหม่</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900">
+              {editingPlanId ? 'แก้ไขแผนการนิเทศกัลยาณมิตร' : 'สร้างแผนการนิเทศกัลยาณมิตรใหม่'}
+            </h2>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as SupervisionPlan['status'])}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800"
+            >
+              <option value="วางแผนร่วมกัน">วางแผนร่วมกัน</option>
+              <option value="กำลังดำเนินการ">กำลังดำเนินการ</option>
+              <option value="สรุปผลแล้ว">สรุปผลแล้ว</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="sm:col-span-1">
               <label className="block text-xs font-medium text-slate-700 mb-1">ชื่อแผน / ประเด็นนิเทศ *</label>
               <input
                 type="text"
@@ -119,7 +203,17 @@ export const SupervisionPlanScreen: React.FC<{
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">ช่วงเวลา / ภาคเรียน</label>
+              <input
+                type="text"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
           </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">ปัญหาและความต้องการจำเป็นของครู *</label>
             <textarea
@@ -131,7 +225,7 @@ export const SupervisionPlanScreen: React.FC<{
               className="w-full p-3.5 rounded-xl border border-slate-200 text-sm"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">เป้าหมายที่ตกลงร่วมกัน</label>
               <input
@@ -143,7 +237,18 @@ export const SupervisionPlanScreen: React.FC<{
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">วิธีการและเครื่องมือ</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                รูปแบบ / วิธีการ (คั่นด้วย ,)
+              </label>
+              <input
+                type="text"
+                value={methodsText}
+                onChange={(e) => setMethodsText(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">เครื่องมือที่ใช้</label>
               <input
                 type="text"
                 value={tools}
@@ -155,7 +260,10 @@ export const SupervisionPlanScreen: React.FC<{
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowForm(false)}
+              onClick={() => {
+                resetPlanForm();
+                setShowForm(false);
+              }}
               className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-sm font-medium"
             >
               ยกเลิก
@@ -164,7 +272,7 @@ export const SupervisionPlanScreen: React.FC<{
               type="submit"
               className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
             >
-              บันทึกแผนการนิเทศ
+              {editingPlanId ? 'บันทึกการแก้ไขแผน' : 'บันทึกแผนการนิเทศ'}
             </button>
           </div>
         </form>
@@ -179,13 +287,35 @@ export const SupervisionPlanScreen: React.FC<{
           state.supervisionPlans.map((plan) => (
             <div key={plan.id} className="rounded-2xl bg-white border border-slate-200 p-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-slate-500">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <ClipboardList className="w-4 h-4 text-sky-600" />
                   <span>{plan.period}</span>
                   <span aria-hidden="true">·</span>
                   <span>{plan.targetGroup}</span>
                 </div>
-                <span className="text-xs font-semibold text-emerald-700">{plan.status}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-emerald-700 mr-1">{plan.status}</span>
+                  {onUpdatePlan && (
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditPlan(plan)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-700 inline-flex items-center gap-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      แก้ไข
+                    </button>
+                  )}
+                  {onDeletePlan && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePlan(plan)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      ลบ
+                    </button>
+                  )}
+                </div>
               </div>
               <h3 className="mt-1.5 text-lg font-bold text-slate-900">{plan.title}</h3>
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -205,6 +335,47 @@ export const SupervisionPlanScreen: React.FC<{
           ))
         )}
       </div>
+
+      {confirmDeletePlan && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">ยืนยันการลบแผนการนิเทศ?</h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  คุณต้องการลบแผน “{confirmDeletePlan.title}” ใช่หรือไม่ ข้อมูลที่ลบจะไม่สามารถกู้คืนได้
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeletePlan(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeletePlan?.(confirmDeletePlan.id);
+                  if (editingPlanId === confirmDeletePlan.id) {
+                    resetPlanForm();
+                    setShowForm(false);
+                  }
+                  setConfirmDeletePlan(null);
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700"
+              >
+                ยืนยันลบแผน
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -212,40 +383,588 @@ export const SupervisionPlanScreen: React.FC<{
 /* =========================================================
    06. Coaching Record Screen
    ========================================================= */
+const TOPIC_QUICK_CHIPS = [
+  'ออกแบบคำถามกระตุ้นคิดขั้นนำ',
+  'จัดกิจกรรม Active Learning',
+  'ปรับใบงาน/สื่อลดภาระครู',
+  'การวัดผลตามสภาพจริงในชั้นเรียน',
+  'เสริมบรรยากาศเชิงบวกในห้องเรียน',
+];
+
+const AGREEMENT_QUICK_CHIPS = [
+  'ทดลองใช้คำถามปลายเปิด 2-3 ข้อในคาบถัดไป',
+  'จัดกิจกรรมจับคู่/กลุ่มย่อย 10 นาที',
+  'ปรับใบงานให้กระชับ เน้นลงมือปฏิบัติ',
+  'เก็บเสียงสะท้อนผู้เรียน 1 นาทีท้ายคาบ',
+];
+
+const PREP_QUICK_CHIPS = [
+  'ขอคำปรึกษาการออกแบบกิจกรรมนำเข้าสู่บทเรียน',
+  'ทบทวนแผนการสอนและใบงานก่อนใช้จริง',
+  'หาแนวทางช่วยผู้เรียนที่ไม่กล้าตอบคำถาม',
+  'ปรึกษาเกณฑ์การวัดและประเมินผลตามสภาพจริง',
+];
+
+const MAX_INLINE_PREP_BYTES = 700 * 1024;
+
+type PreparedCoachingFile = {
+  dataUrl?: string;
+  rawFile?: File;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+};
+
+async function readCoachingPrepFile(file: File): Promise<PreparedCoachingFile> {
+  const isCompressibleImage =
+    file.type === 'image/jpeg' || file.type === 'image/png' || file.type === 'image/webp';
+  if (isCompressibleImage) {
+    const dataUrl = await processImageForPdpa(file);
+    return {
+      dataUrl,
+      fileName: file.name,
+      mimeType: 'image/jpeg',
+      sizeBytes: Math.round((dataUrl.length * 3) / 4),
+    };
+  }
+  if (file.size <= MAX_INLINE_PREP_BYTES) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result.startsWith('data:')) {
+          reject(new Error('ไม่สามารถอ่านไฟล์นี้ได้'));
+          return;
+        }
+        resolve({
+          dataUrl: result,
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+        });
+      };
+      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์นี้ได้'));
+      reader.readAsDataURL(file);
+    });
+  }
+  if (file.size <= MAX_PORTFOLIO_CHUNKED_FILE_BYTES) {
+    return {
+      rawFile: file,
+      fileName: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+    };
+  }
+  throw new Error('ไฟล์มีขนาดใหญ่เกิน 20 MB กรุณาย่อขนาดไฟล์หรือเลือกไฟล์ที่ขนาดเล็กลง');
+}
+
+function formatCoachingFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function toSafeExternalUrl(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(trimmed)) return `https://${trimmed}`;
+  return null;
+}
+
+function formatIsoToThaiShort(isoDate: string): string {
+  const months = [
+    'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+    'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.',
+  ];
+  const d = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
+  if (Number.isNaN(d.getTime())) return isoDate || 'วันนี้';
+  return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear() + 543}`;
+}
+
+function computeCalendarWindow(rec: CoachingRecord): { startStr: string; endStr: string } {
+  const baseDate = rec.appointmentDateIso
+    ? new Date(`${rec.appointmentDateIso}T00:00:00`)
+    : new Date();
+  const safeBase = Number.isNaN(baseDate.getTime()) ? new Date() : baseDate;
+
+  let hour = 13;
+  let minute = 30;
+  if (rec.appointmentTime) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(rec.appointmentTime.trim());
+    if (m) {
+      hour = Math.min(23, Math.max(0, Number(m[1])));
+      minute = Math.min(59, Math.max(0, Number(m[2])));
+    }
+  }
+
+  const start = new Date(
+    safeBase.getFullYear(),
+    safeBase.getMonth(),
+    safeBase.getDate(),
+    hour,
+    minute,
+    0
+  );
+  const end = new Date(start.getTime() + 60 * 60 * 1000);
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fmtLocal = (d: Date) =>
+    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+
+  return { startStr: fmtLocal(start), endStr: fmtLocal(end) };
+}
+
+function buildGoogleCalendarUrl(rec: CoachingRecord): string {
+  const { startStr, endStr } = computeCalendarWindow(rec);
+  const title = `Coaching: ${rec.topic}`;
+  const location =
+    rec.format === 'นัดหมายออนไลน์'
+      ? rec.meetingLink || 'ออนไลน์'
+      : rec.locationOrClassroom || rec.schoolName;
+  const detailsParts = [
+    `ครูผู้ร่วมพัฒนา: ${rec.teacherName}`,
+    `คู่คิดนิเทศ / ศน.: ${rec.supervisorName}`,
+    `รูปแบบ: ${rec.format}`,
+    rec.prepNote || rec.sharedAgreement
+      ? `สิ่งที่ปรึกษา / เตรียมล่วงหน้า: ${rec.prepNote || rec.sharedAgreement}`
+      : '',
+    rec.prepLink ? `ลิงก์เอกสาร: ${rec.prepLink}` : '',
+  ].filter(Boolean);
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: `${startStr}/${endStr}`,
+    details: detailsParts.join('\n'),
+    location,
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+function downloadAppointmentIcs(rec: CoachingRecord): void {
+  const { startStr, endStr } = computeCalendarWindow(rec);
+  const location =
+    rec.format === 'นัดหมายออนไลน์'
+      ? rec.meetingLink || 'ออนไลน์'
+      : rec.locationOrClassroom || rec.schoolName;
+  const description = [
+    `ครูผู้ร่วมพัฒนา: ${rec.teacherName}`,
+    `คู่คิดนิเทศ / ศน.: ${rec.supervisorName}`,
+    `สิ่งที่ปรึกษา/เตรียมล่วงหน้า: ${rec.prepNote || rec.sharedAgreement || '-'}`,
+  ]
+    .join('\\n')
+    .replace(/,/g, '\\,');
+
+  const icsContent = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//S-COACH AI//Coaching Appointment//TH',
+    'BEGIN:VEVENT',
+    `UID:${rec.id}@scoach.ai`,
+    `DTSTART:${startStr}`,
+    `DTEND:${endStr}`,
+    `SUMMARY:Coaching: ${rec.topic.replace(/,/g, '\\,')}`,
+    `LOCATION:${location.replace(/,/g, '\\,')}`,
+    `DESCRIPTION:${description}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+
+  const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `coaching-${rec.id}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 export const CoachingRecordScreen: React.FC<{
   state: ScoachState;
   currentUserName?: string;
-  onAddCoaching: (record: Omit<CoachingRecord, 'id'>) => void;
-}> = ({ state, currentUserName, onAddCoaching }) => {
+  onAddCoaching: (record: Omit<CoachingRecord, 'id'>, chunkedFile?: File) => Promise<void> | void;
+  onUpdateCoaching?: (
+    recordId: string,
+    updates: Partial<CoachingRecord>,
+    logAction?: string,
+    options?: { chunkedFile?: File; removePrepAttachment?: boolean }
+  ) => Promise<void> | void;
+  onDeleteCoaching?: (recordId: string) => Promise<void> | void;
+  onLoadCoachingAttachment?: (rec: CoachingRecord) => Promise<string | null>;
+  onUpdateFollowUp?: (
+    recordId: string,
+    followUp: {
+      status: CoachingRecord['status'];
+      followUpOutcome: NonNullable<CoachingRecord['followUpOutcome']>;
+      followUpNote: string;
+    }
+  ) => void;
+}> = ({
+  state,
+  currentUserName,
+  onAddCoaching,
+  onUpdateCoaching,
+  onDeleteCoaching,
+  onLoadCoachingAttachment,
+  onUpdateFollowUp,
+}) => {
+  const isTeacherView = state.role === 'teacher';
+
   const [showForm, setShowForm] = useState(false);
-  const [teacherName, setTeacherName] = useState('');
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [teacherName, setTeacherName] = useState(isTeacherView ? currentUserName || '' : '');
+  const [supervisorName, setSupervisorName] = useState(
+    !isTeacherView ? currentUserName || '' : ''
+  );
   const [format, setFormat] = useState<CoachingRecord['format']>('สนทนาสะท้อนคิด');
   const [date, setDate] = useState('วันนี้');
+  const [appointmentDateIso, setAppointmentDateIso] = useState(() =>
+    new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+  );
+  const [appointmentTime, setAppointmentTime] = useState('13:30');
+  const [locationOrClassroom, setLocationOrClassroom] = useState('');
+  const [meetingLink, setMeetingLink] = useState('');
   const [topic, setTopic] = useState('');
   const [sharedAgreement, setSharedAgreement] = useState('');
   const [encouragementNote, setEncouragementNote] = useState('');
+  const [prepLink, setPrepLink] = useState('');
+  const [prepFile, setPrepFile] = useState<PreparedCoachingFile | null>(null);
+  const [existingAttachmentLabel, setExistingAttachmentLabel] = useState<string | null>(null);
+  const [removeExistingAttachment, setRemoveExistingAttachment] = useState(false);
+  const [prepFileError, setPrepFileError] = useState<string | null>(null);
+  const [prepFileReading, setPrepFileReading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [status, setStatus] = useState<CoachingRecord['status']>('บันทึกแล้ว');
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [confirmDeleteRecord, setConfirmDeleteRecord] = useState<CoachingRecord | null>(null);
+  const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!topic.trim() || !teacherName.trim()) return;
-    onAddCoaching({
-      date: date.trim(),
-      teacherName: teacherName.trim(),
-      schoolName: state.schoolName,
-      supervisorName: currentUserName || 'ศึกษานิเทศก์คู่คิด',
-      format,
-      topic: topic.trim(),
-      sharedAgreement: sharedAgreement.trim() || 'ร่วมทดลองกิจกรรมตามบริบทห้องเรียน',
-      encouragementNote: encouragementNote.trim() || 'พร้อมสนับสนุนสื่อและแนวทางเพิ่มเติมเสมอครับ',
-      status,
-    });
-    setTeacherName('');
+  const [completingRecordId, setCompletingRecordId] = useState<string | null>(null);
+  const [completeAgreement, setCompleteAgreement] = useState('');
+  const [completeEncouragement, setCompleteEncouragement] = useState('');
+
+  const [editingFollowUpId, setEditingFollowUpId] = useState<string | null>(null);
+  const [followUpOutcome, setFollowUpOutcome] =
+    useState<NonNullable<CoachingRecord['followUpOutcome']>>('ดีขึ้น');
+  const [followUpNote, setFollowUpNote] = useState('');
+  const [downloadingRecId, setDownloadingRecId] = useState<string | null>(null);
+
+  const isScheduledMode = status === 'นัดหมายล่วงหน้า';
+  const isOnlineFormat = format === 'นัดหมายออนไลน์';
+
+  const hasDraftContent = Boolean(
+    editingRecordId ||
+      topic.trim() ||
+      sharedAgreement.trim() ||
+      locationOrClassroom.trim() ||
+      meetingLink.trim() ||
+      prepLink.trim() ||
+      prepFile ||
+      (!isTeacherView && !isScheduledMode && encouragementNote.trim()) ||
+      (!isTeacherView && teacherName.trim()) ||
+      (isTeacherView && supervisorName.trim())
+  );
+
+  const resetFormFields = () => {
+    setEditingRecordId(null);
+    setTeacherName(isTeacherView ? currentUserName || '' : '');
+    setSupervisorName(!isTeacherView ? currentUserName || '' : '');
+    setFormat('สนทนาสะท้อนคิด');
+    setDate('วันนี้');
+    setAppointmentDateIso(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+    setAppointmentTime('13:30');
     setTopic('');
     setSharedAgreement('');
     setEncouragementNote('');
+    setLocationOrClassroom('');
+    setMeetingLink('');
+    setPrepLink('');
+    setPrepFile(null);
+    setExistingAttachmentLabel(null);
+    setRemoveExistingAttachment(false);
+    setPrepFileError(null);
+    setSubmitError(null);
+    setStatus('บันทึกแล้ว');
+  };
+
+  const handleStartEditRecord = (rec: CoachingRecord) => {
+    setEditingRecordId(rec.id);
+    setTeacherName(rec.teacherName || '');
+    setSupervisorName(rec.supervisorName || '');
+    setFormat(rec.format);
+    setStatus(rec.status);
+    setDate(rec.date || 'วันนี้');
+    setAppointmentDateIso(
+      rec.appointmentDateIso || new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+    );
+    setAppointmentTime(rec.appointmentTime || '13:30');
+    setLocationOrClassroom(rec.locationOrClassroom || '');
+    setMeetingLink(rec.meetingLink || '');
+    setTopic(rec.topic || '');
+    setSharedAgreement(
+      rec.status === 'นัดหมายล่วงหน้า'
+        ? rec.prepNote || rec.sharedAgreement || ''
+        : rec.sharedAgreement || ''
+    );
+    setEncouragementNote(rec.encouragementNote || '');
+    setPrepLink(rec.prepLink || '');
+    setPrepFile(null);
+    const hasExistingFile = Boolean(
+      rec.prepAttachmentDataUrl ||
+        (rec.prepAttachmentChunkCount && rec.prepAttachmentChunkCount > 0)
+    );
+    setExistingAttachmentLabel(
+      hasExistingFile
+        ? `${rec.prepAttachmentFileName || 'ไฟล์แนบเตรียมคุย'}${
+            rec.prepAttachmentSizeBytes
+              ? ` (${formatCoachingFileSize(rec.prepAttachmentSizeBytes)})`
+              : ''
+          }`
+        : null
+    );
+    setRemoveExistingAttachment(false);
+    setPrepFileError(null);
+    setSubmitError(null);
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRequestCloseForm = () => {
+    if (submitting) return;
+    if (hasDraftContent) {
+      setConfirmCancelOpen(true);
+      return;
+    }
+    resetFormFields();
     setShowForm(false);
   };
+
+  const handleConfirmDiscard = () => {
+    resetFormFields();
+    setConfirmCancelOpen(false);
+    setShowForm(false);
+  };
+
+  const appendQuickChip = (
+    currentValue: string,
+    chip: string,
+    setter: React.Dispatch<React.SetStateAction<string>>
+  ) => {
+    const trimmed = currentValue.trim();
+    if (!trimmed) {
+      setter(chip);
+      return;
+    }
+    if (trimmed.includes(chip)) return;
+    setter(`${trimmed} · ${chip}`);
+  };
+
+  const handlePrepFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPrepFileError(null);
+    setPrepFileReading(true);
+    try {
+      const prepared = await readCoachingPrepFile(file);
+      setPrepFile(prepared);
+      setRemoveExistingAttachment(false);
+    } catch (err) {
+      setPrepFileError(err instanceof Error ? err.message : 'ไม่สามารถแนบไฟล์ได้');
+    } finally {
+      setPrepFileReading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!topic.trim() || !teacherName.trim() || submitting || prepFileReading) return;
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      const displayDate = isScheduledMode
+        ? formatIsoToThaiShort(appointmentDateIso)
+        : date.trim() || 'วันนี้';
+      const cleanedAgreement = sharedAgreement.trim();
+
+      if (editingRecordId && onUpdateCoaching) {
+        const updates: Partial<CoachingRecord> = {
+          date: displayDate,
+          appointmentDateIso: isScheduledMode ? appointmentDateIso : undefined,
+          appointmentTime: isScheduledMode ? appointmentTime.trim() || '13:30' : undefined,
+          teacherName: teacherName.trim(),
+          supervisorName: supervisorName.trim() || currentUserName || 'ศึกษานิเทศก์คู่คิด',
+          format,
+          topic: topic.trim(),
+          status,
+          meetingLink: isOnlineFormat ? meetingLink.trim() || undefined : undefined,
+          locationOrClassroom: !isOnlineFormat ? locationOrClassroom.trim() || undefined : undefined,
+          prepLink: prepLink.trim() || undefined,
+          prepNote: isScheduledMode
+            ? cleanedAgreement || 'เตรียมประเด็นและสื่อประกอบการสอนเพื่อแลกเปลี่ยนร่วมกัน'
+            : undefined,
+          sharedAgreement: isScheduledMode
+            ? ''
+            : cleanedAgreement || 'ร่วมทดลองกิจกรรมตามบริบทห้องเรียน',
+          encouragementNote:
+            isTeacherView || isScheduledMode
+              ? ''
+              : encouragementNote.trim() || 'พร้อมสนับสนุนสื่อและแนวทางเพิ่มเติมเสมอครับ',
+          ...(prepFile
+            ? {
+                ...(prepFile.dataUrl ? { prepAttachmentDataUrl: prepFile.dataUrl } : {}),
+                prepAttachmentFileName: prepFile.fileName,
+                prepAttachmentMimeType: prepFile.mimeType,
+                prepAttachmentSizeBytes: prepFile.sizeBytes,
+              }
+            : {}),
+        };
+
+        await onUpdateCoaching(editingRecordId, updates, 'แก้ไขบันทึก Coaching', {
+          chunkedFile: prepFile?.rawFile,
+          removePrepAttachment: removeExistingAttachment && !prepFile,
+        });
+      } else {
+        await onAddCoaching(
+          {
+            date: displayDate,
+            ...(isScheduledMode
+              ? {
+                  appointmentDateIso,
+                  appointmentTime: appointmentTime.trim() || '13:30',
+                  appointmentConfirmation: isTeacherView ? 'รอ ศน. ยืนยัน' : 'ยืนยันแล้ว',
+                  prepNote:
+                    cleanedAgreement || 'เตรียมประเด็นและสื่อประกอบการสอนเพื่อแลกเปลี่ยนร่วมกัน',
+                }
+              : {}),
+            teacherName: teacherName.trim(),
+            schoolName: state.schoolName,
+            supervisorName: supervisorName.trim() || currentUserName || 'ศึกษานิเทศก์คู่คิด',
+            format,
+            topic: topic.trim(),
+            sharedAgreement: isScheduledMode
+              ? ''
+              : cleanedAgreement || 'ร่วมทดลองกิจกรรมตามบริบทห้องเรียน',
+            encouragementNote:
+              isTeacherView || isScheduledMode
+                ? ''
+                : encouragementNote.trim() || 'พร้อมสนับสนุนสื่อและแนวทางเพิ่มเติมเสมอครับ',
+            status,
+            ...(isOnlineFormat && meetingLink.trim() ? { meetingLink: meetingLink.trim() } : {}),
+            ...(!isOnlineFormat && locationOrClassroom.trim()
+              ? { locationOrClassroom: locationOrClassroom.trim() }
+              : {}),
+            ...(prepLink.trim() ? { prepLink: prepLink.trim() } : {}),
+            ...(prepFile
+              ? {
+                  ...(prepFile.dataUrl ? { prepAttachmentDataUrl: prepFile.dataUrl } : {}),
+                  prepAttachmentFileName: prepFile.fileName,
+                  prepAttachmentMimeType: prepFile.mimeType,
+                  prepAttachmentSizeBytes: prepFile.sizeBytes,
+                }
+              : {}),
+          },
+          prepFile?.rawFile
+        );
+      }
+      resetFormFields();
+      setShowForm(false);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'ไม่สามารถบันทึกข้อมูลได้ กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOpenCompleteTalk = (rec: CoachingRecord) => {
+    setCompletingRecordId(rec.id);
+    setCompleteAgreement(rec.sharedAgreement || rec.prepNote || '');
+    setCompleteEncouragement(rec.encouragementNote || '');
+  };
+
+  const handleSaveCompleteTalk = (e: React.FormEvent, rec: CoachingRecord) => {
+    e.preventDefault();
+    if (!onUpdateCoaching) return;
+    onUpdateCoaching(
+      rec.id,
+      {
+        status: 'ดำเนินการแล้ว',
+        sharedAgreement:
+          completeAgreement.trim() || 'ร่วมทดลองกิจกรรมตามที่ได้หารือร่วมกัน',
+        encouragementNote: isTeacherView
+          ? rec.encouragementNote || ''
+          : completeEncouragement.trim() || 'พร้อมสนับสนุนและเป็นกำลังใจให้ในการทดลองใช้ครับ',
+        appointmentConfirmation: 'ยืนยันแล้ว',
+      },
+      'บันทึกผลหลังการพูดคุย (ดำเนินการแล้ว)'
+    );
+    setCompletingRecordId(null);
+    setCompleteAgreement('');
+    setCompleteEncouragement('');
+  };
+
+  const handleToggleConfirmation = (rec: CoachingRecord) => {
+    if (!onUpdateCoaching) return;
+    const nextConfirm: NonNullable<CoachingRecord['appointmentConfirmation']> =
+      rec.appointmentConfirmation === 'ยืนยันแล้ว' ? 'รอ ศน. ยืนยัน' : 'ยืนยันแล้ว';
+    onUpdateCoaching(rec.id, { appointmentConfirmation: nextConfirm }, `อัปเดตสถานะนัดหมาย (${nextConfirm})`);
+  };
+
+  const handleDownloadPrepFile = async (rec: CoachingRecord) => {
+    if (!onLoadCoachingAttachment) return;
+    setDownloadingRecId(rec.id);
+    try {
+      const url = await onLoadCoachingAttachment(rec);
+      if (!url) return;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = rec.prepAttachmentFileName || `${rec.topic}.bin`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      if (url.startsWith('blob:')) {
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      }
+    } catch (err) {
+      console.error('Failed to download prep file:', err);
+    } finally {
+      setDownloadingRecId(null);
+    }
+  };
+
+  const handleOpenFollowUpEditor = (rec: CoachingRecord) => {
+    setEditingFollowUpId(rec.id);
+    setFollowUpOutcome(rec.followUpOutcome || 'ดีขึ้น');
+    setFollowUpNote(rec.followUpNote || '');
+  };
+
+  const handleSaveFollowUp = (e: React.FormEvent, recordId: string) => {
+    e.preventDefault();
+    if (!onUpdateFollowUp) return;
+    onUpdateFollowUp(recordId, {
+      status: 'ติดตามผลแล้ว',
+      followUpOutcome,
+      followUpNote:
+        followUpNote.trim() ||
+        (followUpOutcome === 'ดีขึ้น'
+          ? 'ทดลองนำไปใช้ในห้องเรียนแล้ว ผู้เรียนมีส่วนร่วมและผลลัพธ์ดีขึ้น'
+          : followUpOutcome === 'ต้องปรับเพิ่ม'
+            ? 'ทดลองนำไปใช้แล้ว พบจุดที่ควรปรับจูนเพิ่มเติมในรอบถัดไป'
+            : 'ทดลองนำไปใช้จริงในห้องเรียนเรียบร้อยแล้ว'),
+    });
+    setEditingFollowUpId(null);
+    setFollowUpNote('');
+  };
+
+  const activeAgreementChips = isScheduledMode ? PREP_QUICK_CHIPS : AGREEMENT_QUICK_CHIPS;
 
   return (
     <div className="space-y-6">
@@ -259,7 +978,14 @@ export const CoachingRecordScreen: React.FC<{
           </p>
         </div>
         <button
-          onClick={() => setShowForm((v) => !v)}
+          type="button"
+          onClick={() => {
+            if (showForm) {
+              handleRequestCloseForm();
+            } else {
+              setShowForm(true);
+            }
+          }}
           className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
         >
           <CalendarClock className="w-4 h-4" />
@@ -269,12 +995,35 @@ export const CoachingRecordScreen: React.FC<{
 
       {showForm && (
         <form onSubmit={handleSubmit} className="rounded-2xl bg-white border border-emerald-200 p-5 space-y-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            บันทึกกิจกรรม Coaching หรือนัดหมายล่วงหน้า
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900">
+              {editingRecordId
+                ? 'แก้ไขบันทึก / นัดหมาย Coaching'
+                : isScheduledMode
+                  ? 'นัดหมาย Coaching ล่วงหน้า'
+                  : 'บันทึกกิจกรรม Coaching หรือนัดหมายล่วงหน้า'}
+            </h2>
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-medium text-slate-600">สถานะ:</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as CoachingRecord['status'])}
+                className="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800"
+              >
+                <option value="บันทึกแล้ว">บันทึกแล้ว</option>
+                <option value="นัดหมายล่วงหน้า">นัดหมายล่วงหน้า</option>
+                <option value="ดำเนินการแล้ว">ดำเนินการแล้ว</option>
+                <option value="ติดตามผลแล้ว">ติดตามผลแล้ว</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Row 1: Teacher, Supervisor Assignee, Format */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">ชื่อครูผู้ร่วมพัฒนา *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                ชื่อครูผู้ร่วมพัฒนา *
+              </label>
               <input
                 type="text"
                 required
@@ -291,6 +1040,18 @@ export const CoachingRecordScreen: React.FC<{
               </datalist>
             </div>
             <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                ชื่อคู่คิดนิเทศ / ศน. ผู้รับนัด
+              </label>
+              <input
+                type="text"
+                value={supervisorName}
+                onChange={(e) => setSupervisorName(e.target.value)}
+                placeholder="เช่น ศน.ดร.ธนากร รักษ์พัฒนา"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">รูปแบบ</label>
               <select
                 value={format}
@@ -303,28 +1064,86 @@ export const CoachingRecordScreen: React.FC<{
                 <option value="นัดหมายออนไลน์">นัดหมายออนไลน์</option>
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">วันที่ / สถานะ</label>
-              <div className="flex gap-2">
+          </div>
+
+          {/* Row 2: Date/Time + Parallel Location OR Online Link */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {isScheduledMode ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    วันที่นัดหมาย
+                  </label>
+                  <input
+                    type="date"
+                    value={appointmentDateIso}
+                    onChange={(e) => setAppointmentDateIso(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    เวลานัดหมาย
+                  </label>
+                  <input
+                    type="time"
+                    value={appointmentTime}
+                    onChange={(e) => setAppointmentTime(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  วันที่บันทึกกิจกรรม
+                </label>
                 <input
                   type="text"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-1/2 min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm"
+                  placeholder="เช่น วันนี้ / 18 ธ.ค. 2569"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
                 />
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as CoachingRecord['status'])}
-                  className="w-1/2 min-h-[44px] px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-medium"
-                >
-                  <option value="บันทึกแล้ว">บันทึกแล้ว</option>
-                  <option value="นัดหมายล่วงหน้า">นัดหมายล่วงหน้า</option>
-                </select>
               </div>
-            </div>
+            )}
+
+            {isOnlineFormat ? (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1.5">
+                  <Video className="w-3.5 h-3.5 text-sky-600" />
+                  ลิงก์ประชุมออนไลน์
+                </label>
+                <input
+                  type="text"
+                  value={meetingLink}
+                  onChange={(e) => setMeetingLink(e.target.value)}
+                  placeholder="เช่น https://meet.google.com/xxx-yyyy-zzz"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                  สถานที่ / อาคาร-ห้องเรียน / ระดับชั้นและวิชา
+                </label>
+                <input
+                  type="text"
+                  value={locationOrClassroom}
+                  onChange={(e) => setLocationOrClassroom(e.target.value)}
+                  placeholder="เช่น อาคาร 2 ห้อง 204 · วิทยาศาสตร์ ป.5/1"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
+                />
+              </div>
+            )}
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">ประเด็นที่ร่วมคิดร่วมเรียนรู้ *</label>
+
+          {/* Topic + Quick Chips */}
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-700">
+              ประเด็นที่ร่วมคิดร่วมเรียนรู้ *
+            </label>
             <input
               type="text"
               required
@@ -333,42 +1152,186 @@ export const CoachingRecordScreen: React.FC<{
               placeholder="เช่น ออกแบบคำถามกระตุ้นคิดขั้นนำ 5 นาที"
               className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm"
             />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 inline-flex items-center gap-1 mr-0.5">
+                <Sparkles className="w-3 h-3 text-sky-600" />
+                เลือกด่วน:
+              </span>
+              {TOPIC_QUICK_CHIPS.map((chip) => {
+                const selected = topic.includes(chip);
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => appendQuickChip(topic, chip, setTopic)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                      selected
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
+                    }`}
+                  >
+                    + {chip}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">ข้อตกลงร่วมเพื่อทดลองใช้</label>
+
+          {/* Agreement / Prep Note + Conditional Encouragement Box */}
+          <div
+            className={`grid grid-cols-1 ${
+              isTeacherView || isScheduledMode ? '' : 'sm:grid-cols-2'
+            } gap-3`}
+          >
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-700">
+                {isScheduledMode
+                  ? 'สิ่งที่อยากปรึกษา / เตรียมล่วงหน้า'
+                  : 'ข้อตกลงร่วมเพื่อทดลองใช้'}
+              </label>
               <textarea
                 rows={2}
                 value={sharedAgreement}
                 onChange={(e) => setSharedAgreement(e.target.value)}
-                placeholder="สิ่งที่จะลองปรับใช้ในคาบเรียนถัดไป..."
+                placeholder={
+                  isScheduledMode
+                    ? 'ประเด็นที่อยากปรึกษา หรือสิ่งที่อยากให้ช่วยเตรียมก่อนคุย...'
+                    : 'สิ่งที่จะลองปรับใช้ในคาบเรียนถัดไป...'
+                }
                 className="w-full p-3 rounded-xl border border-slate-200 text-sm"
               />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-500 mr-0.5">แตะแทรก:</span>
+                {activeAgreementChips.map((chip) => {
+                  const selected = sharedAgreement.includes(chip);
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => appendQuickChip(sharedAgreement, chip, setSharedAgreement)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                        selected
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                    >
+                      + {chip}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">ข้อความเสริมพลังใจจาก ศน.</label>
-              <textarea
-                rows={2}
-                value={encouragementNote}
-                onChange={(e) => setEncouragementNote(e.target.value)}
-                placeholder="สิ่งที่ประทับใจและกำลังใจถึงครู..."
-                className="w-full p-3 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
+
+            {!isTeacherView && !isScheduledMode && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  ข้อความเสริมพลังใจจาก ศน.
+                </label>
+                <textarea
+                  rows={2}
+                  value={encouragementNote}
+                  onChange={(e) => setEncouragementNote(e.target.value)}
+                  placeholder="สิ่งที่ประทับใจและกำลังใจถึงครู..."
+                  className="w-full p-3 rounded-xl border border-slate-200 text-sm"
+                />
+                <p className="text-[11px] text-slate-500">
+                  สำหรับคู่คิดนิเทศ/ผู้สังเกตการณ์ หรือบันทึกกำลังใจให้ตัวเอง
+                </p>
+              </div>
+            )}
           </div>
+
+          {/* Optional Prep Link & File Attachment */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-700">
+              แนบไฟล์ / ลิงก์แผนการสอนเตรียมก่อนคุย (ไม่บังคับ)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="relative">
+                <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="text"
+                  value={prepLink}
+                  onChange={(e) => setPrepLink(e.target.value)}
+                  placeholder="วางลิงก์แผนการสอน / Google Drive (ถ้ามี)"
+                  className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 cursor-pointer">
+                  <Paperclip className="w-3.5 h-3.5 text-sky-600" />
+                  <span>{prepFileReading ? 'กำลังเตรียมไฟล์...' : 'แนบไฟล์ (รูป / PDF / เอกสาร)'}</span>
+                  <input
+                    type="file"
+                    onChange={handlePrepFileChange}
+                    disabled={prepFileReading || submitting}
+                    className="hidden"
+                  />
+                </label>
+                {prepFile ? (
+                  <div className="flex items-center gap-2 bg-white px-2.5 py-1 rounded-xl border border-sky-200 text-xs">
+                    <FileText className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                    <span className="max-w-[140px] truncate text-slate-800">{prepFile.fileName}</span>
+                    <span className="text-[10px] text-slate-500">
+                      {formatCoachingFileSize(prepFile.sizeBytes)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPrepFile(null)}
+                      className="text-red-600 hover:underline ml-0.5"
+                    >
+                      ลบ
+                    </button>
+                  </div>
+                ) : (
+                  existingAttachmentLabel &&
+                  !removeExistingAttachment && (
+                    <div className="flex items-center gap-2 bg-white px-2.5 py-1 rounded-xl border border-emerald-200 text-xs">
+                      <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="max-w-[160px] truncate text-slate-800">
+                        ไฟล์เดิม: {existingAttachmentLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setRemoveExistingAttachment(true)}
+                        className="text-red-600 hover:underline ml-0.5"
+                      >
+                        ลบไฟล์เดิม
+                      </button>
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+            {prepFileError && <p className="text-xs text-red-600">{prepFileError}</p>}
+          </div>
+
+          {submitError && (
+            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+              {submitError}
+            </p>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowForm(false)}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-sm"
+              onClick={handleRequestCloseForm}
+              disabled={submitting}
+              className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-sm hover:bg-slate-50 disabled:opacity-60"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+              disabled={submitting || prepFileReading}
+              className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center gap-1.5"
             >
-              บันทึก Coaching
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {editingRecordId
+                ? 'บันทึกการแก้ไข'
+                : isScheduledMode
+                  ? 'บันทึกนัดหมายล่วงหน้า'
+                  : 'บันทึก Coaching'}
             </button>
           </div>
         </form>
@@ -380,39 +1343,538 @@ export const CoachingRecordScreen: React.FC<{
             ยังไม่มีบันทึกหรือนัดหมาย Coaching — กดปุ่ม “บันทึก / นัดหมาย Coaching” ด้านบนเพื่อเริ่มต้น
           </div>
         ) : (
-          state.coachingRecords.map((rec) => (
-            <div key={rec.id} className="rounded-2xl bg-white border border-slate-200 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-slate-800">{rec.date}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-sky-700 font-medium">{rec.format}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{rec.teacherName}</span>
+          state.coachingRecords.map((rec) => {
+            const isScheduled = rec.status === 'นัดหมายล่วงหน้า';
+            const isFollowedUp = rec.status === 'ติดตามผลแล้ว';
+            const isDone = rec.status === 'ดำเนินการแล้ว' || rec.status === 'บันทึกแล้ว';
+            const isCompleting = completingRecordId === rec.id;
+            const isEditingFollowUp = editingFollowUpId === rec.id;
+            const safeMeetingUrl = toSafeExternalUrl(rec.meetingLink);
+            const safePrepUrl = toSafeExternalUrl(rec.prepLink);
+            const hasPrepAttachment = Boolean(
+              rec.prepAttachmentDataUrl ||
+                (rec.prepAttachmentChunkCount && rec.prepAttachmentChunkCount > 0)
+            );
+            const confirmStatus = rec.appointmentConfirmation || 'รอ ศน. ยืนยัน';
+
+            return (
+              <div key={rec.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
+                {/* Header Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="font-semibold text-slate-800">{rec.date}</span>
+                    {rec.appointmentTime && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
+                          <Clock className="w-3.5 h-3.5 text-sky-600" />
+                          {rec.appointmentTime} น.
+                        </span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span className="text-sky-700 font-medium">{rec.format}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>ครู: {rec.teacherName}</span>
+                    {rec.supervisorName && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 text-slate-600">
+                          <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                          ศน./คู่คิด: {rec.supervisorName}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isScheduled && (
+                      <span
+                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${
+                          confirmStatus === 'ยืนยันแล้ว'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {confirmStatus}
+                      </span>
+                    )}
+                    <span
+                      className={`text-xs font-semibold ${
+                        isFollowedUp
+                          ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : isScheduled
+                            ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200'
+                            : isDone
+                              ? 'text-emerald-700'
+                              : 'text-emerald-700'
+                      }`}
+                    >
+                      {isFollowedUp && <CheckCircle2 className="w-3.5 h-3.5" />}
+                      {rec.status}
+                    </span>
+                    {onUpdateCoaching && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditRecord(rec)}
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-700 inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        แก้ไข
+                      </button>
+                    )}
+                    {onDeleteCoaching && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteRecord(rec)}
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        ลบ
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span
-                  className={`text-xs font-semibold ${
-                    rec.status === 'นัดหมายล่วงหน้า' ? 'text-sky-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {rec.status}
-                </span>
+
+                <h3 className="text-base font-bold text-slate-900">{rec.topic}</h3>
+
+                {/* Location OR Online Meeting Link Badge */}
+                {(rec.meetingLink || rec.locationOrClassroom) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {rec.format === 'นัดหมายออนไลน์' && rec.meetingLink ? (
+                      safeMeetingUrl ? (
+                        <a
+                          href={safeMeetingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 font-semibold hover:bg-sky-100"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          เข้าร่วมประชุมออนไลน์
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 text-slate-700 border border-slate-200">
+                          <Video className="w-3.5 h-3.5 text-sky-600" />
+                          ลิงก์ออนไลน์: {rec.meetingLink}
+                        </span>
+                      )
+                    ) : rec.locationOrClassroom ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 text-slate-700 border border-slate-200">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                        สถานที่ / ห้องเรียน: {rec.locationOrClassroom}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+
+                {/* Prep Note / Shared Agreement / Encouragement Boxes */}
+                {isScheduled ? (
+                  <div className="p-3.5 rounded-xl bg-sky-50/60 border border-sky-100 text-sm">
+                    <p className="text-xs font-semibold text-sky-800">
+                      สิ่งที่อยากปรึกษา / เตรียมล่วงหน้า
+                    </p>
+                    <p className="mt-1 text-slate-700">
+                      {rec.prepNote || rec.sharedAgreement || 'เตรียมประเด็นร่วมแลกเปลี่ยนเรียนรู้'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {rec.prepNote && (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                        <span className="font-semibold text-slate-700">สิ่งที่ปรึกษา / เตรียมล่วงหน้า: </span>
+                        {rec.prepNote}
+                      </div>
+                    )}
+                    <div
+                      className={`grid grid-cols-1 ${
+                        !isTeacherView && rec.encouragementNote ? 'sm:grid-cols-2' : ''
+                      } gap-3 text-sm`}
+                    >
+                      <div className="p-3.5 rounded-xl bg-sky-50/60 border border-sky-100">
+                        <p className="text-xs font-semibold text-sky-800">ข้อตกลงร่วมกัน</p>
+                        <p className="mt-1 text-slate-700">{rec.sharedAgreement}</p>
+                      </div>
+                      {!isTeacherView && rec.encouragementNote && (
+                        <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                          <p className="text-xs font-semibold text-emerald-800">พลังใจจากกัลยาณมิตร</p>
+                          <p className="mt-1 text-slate-700">{rec.encouragementNote}</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Optional Prep Link & Attachment Row */}
+                {(safePrepUrl || rec.prepLink || hasPrepAttachment) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {safePrepUrl ? (
+                      <a
+                        href={safePrepUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-sky-700 font-semibold hover:bg-sky-50"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        เปิดลิงก์แผนการสอน / เอกสาร
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : rec.prepLink ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700">
+                        <Link2 className="w-3.5 h-3.5 text-slate-500" />
+                        เอกสารเตรียมคุย: {rec.prepLink}
+                      </span>
+                    ) : null}
+
+                    {hasPrepAttachment && (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPrepFile(rec)}
+                        disabled={downloadingRecId === rec.id}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-emerald-700 font-semibold hover:bg-emerald-50 disabled:opacity-60"
+                      >
+                        {downloadingRecId === rec.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {rec.prepAttachmentFileName || 'ไฟล์เตรียมคุย'}
+                          {rec.prepAttachmentSizeBytes
+                            ? ` (${formatCoachingFileSize(rec.prepAttachmentSizeBytes)})`
+                            : ''}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Scheduled Appointment Controls: Convert to Completed + Confirm + Add to Calendar */}
+                {isScheduled && (
+                  <div className="pt-1 space-y-3">
+                    {!isCompleting ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onUpdateCoaching && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCompleteTalk(rec)}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            บันทึกผลหลังการพูดคุย
+                          </button>
+                        )}
+                        {onUpdateCoaching && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleConfirmation(rec)}
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                          >
+                            <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                            {confirmStatus === 'ยืนยันแล้ว' ? 'เปลี่ยนเป็นรอ ศน. ยืนยัน' : 'ยืนยันนัดหมาย'}
+                          </button>
+                        )}
+                        <a
+                          href={buildGoogleCalendarUrl(rec)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-semibold text-sky-700 inline-flex items-center gap-1.5"
+                        >
+                          <CalendarPlus className="w-3.5 h-3.5" />
+                          เพิ่มลง Google Calendar
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => downloadAppointmentIcs(rec)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500" />
+                          ปฏิทิน (.ics)
+                        </button>
+                      </div>
+                    ) : (
+                      <form
+                        onSubmit={(e) => handleSaveCompleteTalk(e, rec)}
+                        className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3"
+                      >
+                        <p className="text-xs font-bold text-emerald-900">
+                          บันทึกผลหลังการพูดคุย (เปลี่ยนสถานะเป็น “ดำเนินการแล้ว”)
+                        </p>
+                        <div className="space-y-2">
+                          <label className="block text-xs font-medium text-slate-700">
+                            ข้อตกลงร่วมเพื่อทดลองใช้
+                          </label>
+                          <textarea
+                            rows={2}
+                            required
+                            value={completeAgreement}
+                            onChange={(e) => setCompleteAgreement(e.target.value)}
+                            placeholder="สรุปแนวทางหรือข้อตกลงที่จะทดลองใช้ในห้องเรียน..."
+                            className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm"
+                          />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-slate-500 mr-0.5">
+                              แตะแทรก:
+                            </span>
+                            {AGREEMENT_QUICK_CHIPS.map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                onClick={() =>
+                                  appendQuickChip(completeAgreement, chip, setCompleteAgreement)
+                                }
+                                className="px-2 py-1 rounded-lg text-[11px] font-medium border bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                              >
+                                + {chip}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {!isTeacherView && (
+                          <div className="space-y-1">
+                            <label className="block text-xs font-medium text-slate-700">
+                              ข้อความเสริมพลังใจจาก ศน.
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={completeEncouragement}
+                              onChange={(e) => setCompleteEncouragement(e.target.value)}
+                              placeholder="สิ่งที่ประทับใจและกำลังใจถึงครู..."
+                              className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm"
+                            />
+                            <p className="text-[11px] text-slate-500">
+                              สำหรับคู่คิดนิเทศ/ผู้สังเกตการณ์ หรือบันทึกกำลังใจให้ตัวเอง
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCompletingRecordId(null)}
+                            className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                          >
+                            ยกเลิก
+                          </button>
+                          <button
+                            type="submit"
+                            className="min-h-[38px] px-4 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            บันทึกเป็นดำเนินการแล้ว
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {/* Follow-up Outcome Summary Box */}
+                {(rec.followUpOutcome || rec.followUpNote) && !isEditingFollowUp && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-800">
+                          ผลหลังทดลองใช้ในห้องเรียน
+                        </span>
+                        {rec.followUpOutcome && (
+                          <span
+                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                              rec.followUpOutcome === 'ดีขึ้น'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : rec.followUpOutcome === 'ต้องปรับเพิ่ม'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-sky-50 text-sky-700 border-sky-200'
+                            }`}
+                          >
+                            ลองใช้แล้ว · {rec.followUpOutcome}
+                          </span>
+                        )}
+                      </div>
+                      {rec.followUpDate && (
+                        <span className="text-[11px] text-slate-400">{rec.followUpDate}</span>
+                      )}
+                    </div>
+                    {rec.followUpNote && (
+                      <p className="text-xs text-slate-700 leading-relaxed">{rec.followUpNote}</p>
+                    )}
+                  </div>
+                )}
+
+                {/* Follow-up Action / Inline Editor (for completed records) */}
+                {!isScheduled && onUpdateFollowUp && (
+                  <div>
+                    {!isEditingFollowUp ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFollowUpEditor(rec)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-700 inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <MessageSquarePlus className="w-3.5 h-3.5" />
+                        {rec.followUpOutcome || rec.followUpNote
+                          ? 'แก้ไขผลหลังทดลองใช้'
+                          : 'อัปเดตผลหลังทดลองใช้'}
+                      </button>
+                    ) : (
+                      <form
+                        onSubmit={(e) => handleSaveFollowUp(e, rec.id)}
+                        className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2.5"
+                      >
+                        <p className="text-xs font-semibold text-slate-800">
+                          อัปเดตผลหลังนำไปใช้จริงในห้องเรียน (บันทึกเป็นสถานะ “ติดตามผลแล้ว”)
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              { val: 'ดีขึ้น', label: 'ลองใช้แล้ว -> ดีขึ้น' },
+                              { val: 'ต้องปรับเพิ่ม', label: 'ลองใช้แล้ว -> ต้องปรับเพิ่ม' },
+                              { val: 'ทดลองใช้แล้ว', label: 'ลองใช้แล้วตามข้อตกลง' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.val}
+                              type="button"
+                              onClick={() => setFollowUpOutcome(opt.val)}
+                              className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                                followUpOutcome === opt.val
+                                  ? opt.val === 'ต้องปรับเพิ่ม'
+                                    ? 'bg-amber-600 text-white border-amber-600'
+                                    : 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={followUpNote}
+                          onChange={(e) => setFollowUpNote(e.target.value)}
+                          placeholder="บันทึกสั้นๆ เช่น นักเรียนกล้าถามตอบมากขึ้น หรือรอบหน้าควรปรับเวลา..."
+                          className="w-full p-2.5 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingFollowUpId(null);
+                              setFollowUpNote('');
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                          >
+                            ยกเลิก
+                          </button>
+                          <button
+                            type="submit"
+                            className="min-h-[36px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            บันทึกผลติดตาม
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
               </div>
-              <h3 className="mt-1.5 text-base font-bold text-slate-900">{rec.topic}</h3>
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                <div className="p-3.5 rounded-xl bg-sky-50/60 border border-sky-100">
-                  <p className="text-xs font-semibold text-sky-800">ข้อตกลงร่วมกัน</p>
-                  <p className="mt-1 text-slate-700">{rec.sharedAgreement}</p>
-                </div>
-                <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-100">
-                  <p className="text-xs font-semibold text-emerald-800">พลังใจจากกัลยาณมิตร</p>
-                  <p className="mt-1 text-slate-700">{rec.encouragementNote}</p>
-                </div>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
+
+      {/* Confirm Discard Unsaved Changes Modal */}
+      {confirmCancelOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  ยืนยันการยกเลิกและล้างข้อมูล?
+                </h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  คุณมีข้อความที่กำลังพิมพ์ค้างไว้ในแบบฟอร์ม หากกดยืนยัน ข้อมูลทั้งหมดที่กรอกไว้จะถูกล้างออก
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmCancelOpen(false)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                กลับไปแก้ไขต่อ
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDiscard}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700"
+              >
+                ยืนยันล้างข้อมูล
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Coaching Record Modal */}
+      {confirmDeleteRecord && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  ยืนยันลบบันทึก Coaching นี้?
+                </h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  คุณต้องการลบรายการ “{confirmDeleteRecord.topic}” (ครู: {confirmDeleteRecord.teacherName}) ใช่หรือไม่ ข้อมูลและไฟล์แนบในรายการนี้จะถูกลบถาวร
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingRecordId === confirmDeleteRecord.id}
+                onClick={() => setConfirmDeleteRecord(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={deletingRecordId === confirmDeleteRecord.id}
+                onClick={async () => {
+                  if (!onDeleteCoaching) return;
+                  setDeletingRecordId(confirmDeleteRecord.id);
+                  try {
+                    await onDeleteCoaching(confirmDeleteRecord.id);
+                    if (editingRecordId === confirmDeleteRecord.id) {
+                      resetFormFields();
+                      setShowForm(false);
+                    }
+                    setConfirmDeleteRecord(null);
+                  } finally {
+                    setDeletingRecordId(null);
+                  }
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {deletingRecordId === confirmDeleteRecord.id && (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                )}
+                ยืนยันลบข้อมูล
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

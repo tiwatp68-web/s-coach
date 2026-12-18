@@ -20,8 +20,8 @@
         },
         "photoURL": {
           "type": "string",
-          "description": "Profile avatar URL from Google account",
-          "maxLength": 500
+          "description": "Profile avatar URL from Google account or compressed JPEG/WebP data URL",
+          "maxLength": 180000
         },
         "persona": {
           "type": "string",
@@ -147,7 +147,7 @@
         },
         "recordType": {
           "type": "string",
-          "enum": ["goal", "teaching_log", "supervision_plan", "coaching_record", "portfolio_item", "report_note", "plc_bookmark"]
+          "enum": ["goal", "teaching_log", "supervision_plan", "coaching_record", "portfolio_item", "certificate", "report_note", "plc_bookmark"]
         },
         "payload": {
           "type": "object",
@@ -163,6 +163,46 @@
         }
       },
       "required": ["id", "ownerUid", "recordType", "payload", "createdAt", "updatedAt"]
+    },
+    "UserFileChunk": {
+      "title": "UserFileChunk",
+      "description": "Immutable base64-encoded binary slice for large personal portfolio attachments stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based sequential slice index"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 960000,
+          "description": "Base64-encoded slice of the file"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "fileId", "chunkIndex", "data", "createdAt"]
     },
     "SharedPlcPost": {
       "title": "SharedPlcPost",
@@ -233,6 +273,164 @@
         }
       },
       "required": ["id", "authorUid", "author", "school", "group", "category", "title", "summary", "images", "pdpaConfirmed", "visibility", "createdAt", "updatedAt"]
+    },
+    "SupervisorDirectoryEntry": {
+      "title": "SupervisorDirectoryEntry",
+      "description": "Public-safe directory of registered supervisors and admins in S-COACH AI available for coaching appointments.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "enum": ["supervisor", "admin"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "schoolName", "role", "updatedAt"]
+    },
+    "CoachingAppointment": {
+      "title": "CoachingAppointment",
+      "description": "Shared coaching record and appointment routed between the creator (teacher or supervisor) and the assigned registered supervisor.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "supervisorRole": {
+          "type": "string",
+          "enum": ["supervisor", "admin"]
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "status": {
+          "type": "string",
+          "enum": ["บันทึกแล้ว", "นัดหมายล่วงหน้า", "ดำเนินการแล้ว", "ติดตามผลแล้ว"]
+        },
+        "appointmentConfirmation": {
+          "type": "string",
+          "enum": ["รอ ศน. ยืนยัน", "ยืนยันแล้ว"]
+        },
+        "confirmedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "confirmedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured map of coaching details (date, format, topic, links, prep notes, agreements, attachment metadata, follow-up)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "createdByUid",
+        "supervisorUid",
+        "supervisorName",
+        "supervisorRole",
+        "teacherName",
+        "schoolName",
+        "status",
+        "appointmentConfirmation",
+        "confirmedByUid",
+        "confirmedByName",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoachingAppointmentChunk": {
+      "title": "CoachingAppointmentChunk",
+      "description": "Immutable base64-encoded binary slice for shared coaching appointment prep attachments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "appointmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 960000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "appointmentId", "ownerUid", "chunkIndex", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -256,9 +454,25 @@
       "schema": { "$ref": "#/entities/UserPersonalRecord" },
       "description": "Owner-scoped and admin-manageable personal teaching, goal, supervision, coaching, and portfolio records."
     },
+    "/users/{userId}/fileChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/UserFileChunk" },
+      "description": "Owner-scoped immutable binary chunks for large portfolio file attachments."
+    },
     "/plcPosts/{postId}": {
       "schema": { "$ref": "#/entities/SharedPlcPost" },
       "description": "Shared PLC community posts accessible across authenticated users."
+    },
+    "/supervisors/{supervisorUid}": {
+      "schema": { "$ref": "#/entities/SupervisorDirectoryEntry" },
+      "description": "Directory of registered S-COACH supervisors and admins eligible to receive and confirm coaching appointments."
+    },
+    "/coachingAppointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/CoachingAppointment" },
+      "description": "Routed coaching appointments shared between creator and assigned registered supervisor."
+    },
+    "/coachingAppointments/{appointmentId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CoachingAppointmentChunk" },
+      "description": "Shared binary attachment chunks accessible by the appointment creator, assigned supervisor, and admins."
     }
   }
 }

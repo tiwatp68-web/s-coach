@@ -61,21 +61,49 @@ export interface SupervisionPlan {
   status: 'กำลังดำเนินการ' | 'วางแผนร่วมกัน' | 'สรุปผลแล้ว';
 }
 
+export interface SupervisorDirectoryEntry {
+  uid: string;
+  displayName: string;
+  schoolName: string;
+  role: 'supervisor' | 'admin';
+}
+
 export interface CoachingRecord {
   id: string;
+  createdByUid?: string;
   date: string;
+  appointmentTime?: string;
+  appointmentDateIso?: string;
   teacherName: string;
   schoolName: string;
+  supervisorUid?: string;
   supervisorName: string;
+  supervisorRole?: 'supervisor' | 'admin';
   format: 'เยี่ยมชั้นเรียนกัลยาณมิตร' | 'สนทนาสะท้อนคิด' | 'Co-teaching' | 'นัดหมายออนไลน์';
   topic: string;
   sharedAgreement: string;
+  prepNote?: string;
   encouragementNote: string;
-  status: 'บันทึกแล้ว' | 'นัดหมายล่วงหน้า';
+  status: 'บันทึกแล้ว' | 'นัดหมายล่วงหน้า' | 'ดำเนินการแล้ว' | 'ติดตามผลแล้ว';
+  locationOrClassroom?: string;
+  meetingLink?: string;
+  prepLink?: string;
+  prepAttachmentDataUrl?: string;
+  prepAttachmentFileName?: string;
+  prepAttachmentMimeType?: string;
+  prepAttachmentSizeBytes?: number;
+  prepAttachmentChunkCount?: number;
+  appointmentConfirmation?: 'รอ ศน. ยืนยัน' | 'ยืนยันแล้ว';
+  confirmedByUid?: string;
+  confirmedByName?: string;
+  followUpOutcome?: 'ดีขึ้น' | 'ต้องปรับเพิ่ม' | 'ทดลองใช้แล้ว';
+  followUpNote?: string;
+  followUpDate?: string;
 }
 
 export interface PlcComment {
   id: string;
+  authorUid?: string;
   author: string;
   roleLabel: string;
   text: string;
@@ -84,6 +112,7 @@ export interface PlcComment {
 
 export interface PlcPost {
   id: string;
+  authorUid?: string;
   author: string;
   school: string;
   group: string;
@@ -105,6 +134,11 @@ export interface PortfolioItem {
   category: 'แผนการสอน' | 'สื่อและนวัตกรรม' | 'บันทึกสะท้อนคิด' | 'ชิ้นงานนักเรียน (ไม่ระบุตัวตน)';
   date: string;
   note: string;
+  attachmentDataUrl?: string;
+  attachmentFileName?: string;
+  attachmentMimeType?: string;
+  attachmentSizeBytes?: number;
+  attachmentChunkCount?: number;
 }
 
 export interface CertificateItem {
@@ -114,6 +148,10 @@ export interface CertificateItem {
   date: string;
   hours: number;
   description: string;
+  source?: 'system' | 'external';
+  imageDataUrl?: string;
+  pdfDataUrl?: string;
+  pdfFileName?: string;
 }
 
 export interface AiChatMessage {

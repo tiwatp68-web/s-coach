@@ -14,7 +14,7 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { ScoachState, ScreenId } from '../types';
-import { CLASSROOM_BANNER, ROLE_PROFILES } from '../data/initialState';
+import { ROLE_PROFILES } from '../data/initialState';
 
 interface DashboardScreenProps {
   state: ScoachState;
@@ -354,8 +354,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <section className="lg:col-span-5 flex flex-col gap-4">
           <div className="relative rounded-2xl overflow-hidden border border-slate-200 min-h-[168px] flex-1 bg-sky-900">
             <img
-              src={CLASSROOM_BANNER}
-              alt="บรรยากาศห้องเรียน Active Learning"
+              src="/assets/aistudio/f0f3c73c-3985-4f74-be1a-50551b489c54_a376ebe6.png"
+              alt="การนิเทศการศึกษา ร่วมคิด ร่วมพัฒนา"
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover"
             />
@@ -363,7 +363,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="relative h-full p-5 flex flex-col justify-end text-white">
               <p className="text-xs font-medium text-sky-200">พื้นที่ปลอดภัย · Safe Learning Space</p>
               <p className="mt-1 text-base font-semibold leading-snug text-balance">
-                ไม่จับผิด ไม่ตัดสิน ไม่จัดอันดับ — ร่วมคิด ร่วมเรียนรู้ และเติบโตไปด้วยกัน
+                ร่วมคิด ร่วมเรียนรู้ และเติบโตไปด้วยกัน
               </p>
             </div>
           </div>

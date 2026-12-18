@@ -14,11 +14,16 @@ import {
   Heart,
   MessageCircle,
   X,
+  Camera,
+  Loader2,
+  RotateCcw,
+  Check,
 } from 'lucide-react';
 import { ScoachState, ScreenId } from '../types';
 
 interface ProfileScreenProps {
   state: ScoachState;
+  currentUserUid?: string;
   userInfo: {
     displayName: string;
     email: string;
@@ -26,24 +31,75 @@ interface ProfileScreenProps {
     schoolName: string;
     roleLabel: string;
   };
+  hasCustomPhoto?: boolean;
+  onUploadProfilePhoto: (file: File) => Promise<void>;
+  onResetProfilePhoto?: () => Promise<void>;
   onNavigate: (screen: ScreenId) => void;
   onToggleSavePlc: (postId: string) => void;
+  onDeletePlcPost?: (postId: string) => Promise<void> | void;
   onSignOut: () => Promise<void>;
   signingOut: boolean;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   state,
+  currentUserUid,
   userInfo,
+  hasCustomPhoto = false,
+  onUploadProfilePhoto,
+  onResetProfilePhoto,
   onNavigate,
   onToggleSavePlc,
+  onDeletePlcPost,
   onSignOut,
   signingOut,
 }) => {
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoSaved, setPhotoSaved] = useState(false);
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
+  const [confirmDeletePostTitle, setConfirmDeletePostTitle] = useState<string>('');
+  const [deletingPost, setDeletingPost] = useState(false);
+
+  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoError(null);
+    setPhotoSaved(false);
+    setUploadingPhoto(true);
+    try {
+      await onUploadProfilePhoto(file);
+      setPhotoSaved(true);
+      setTimeout(() => setPhotoSaved(false), 3000);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดรูปโปรไฟล์ได้');
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleResetPhotoClick = async () => {
+    if (!onResetProfilePhoto || uploadingPhoto) return;
+    setPhotoError(null);
+    setPhotoSaved(false);
+    setUploadingPhoto(true);
+    try {
+      await onResetProfilePhoto();
+      setPhotoSaved(true);
+      setTimeout(() => setPhotoSaved(false), 3000);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'ไม่สามารถรีเซ็ตรูปโปรไฟล์ได้');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const savedPlcPosts = state.plcPosts.filter((p) => p.savedByMe);
-  const mySharedPlcPosts = state.plcPosts.filter((p) => p.author === userInfo.displayName);
+  const mySharedPlcPosts = state.plcPosts.filter((p) =>
+    p.authorUid ? p.authorUid === currentUserUid : p.author === userInfo.displayName
+  );
 
   const activityCount =
     state.role === 'supervisor'
@@ -56,12 +112,38 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       <section className="rounded-2xl bg-gradient-to-br from-sky-600 to-sky-700 p-5 sm:p-6 text-white">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <img
-              src={userInfo.photoURL}
-              alt={userInfo.displayName}
-              referrerPolicy="no-referrer"
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-white/80 shrink-0 bg-white"
-            />
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => userInfo.photoURL && setLightboxImage(userInfo.photoURL)}
+                title="คลิกเพื่อดูรูปโปรไฟล์"
+                className="block rounded-2xl focus:outline-none focus:ring-2 focus:ring-white/80"
+              >
+                <img
+                  src={userInfo.photoURL}
+                  alt={userInfo.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-white/80 bg-white"
+                />
+              </button>
+              <label
+                title="อัปโหลดรูปโปรไฟล์"
+                className="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-xl bg-white text-sky-700 shadow-md hover:bg-sky-50 flex items-center justify-center cursor-pointer transition-colors border border-sky-100"
+              >
+                {uploadingPhoto ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Camera className="w-4 h-4" />
+                )}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handlePhotoFileChange}
+                  disabled={uploadingPhoto}
+                  className="hidden"
+                />
+              </label>
+            </div>
             <div className="min-w-0 space-y-1">
               <p className="text-xs font-semibold text-sky-100">{userInfo.roleLabel}</p>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate">
@@ -79,6 +161,45 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </span>
                 )}
               </div>
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                <label className="min-h-[34px] px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                  {uploadingPhoto ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                  <span>{uploadingPhoto ? 'กำลังอัปโหลด...' : 'อัปโหลดรูปโปรไฟล์'}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handlePhotoFileChange}
+                    disabled={uploadingPhoto}
+                    className="hidden"
+                  />
+                </label>
+                {hasCustomPhoto && onResetProfilePhoto && (
+                  <button
+                    type="button"
+                    onClick={handleResetPhotoClick}
+                    disabled={uploadingPhoto}
+                    className="min-h-[34px] px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-sky-100 text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    ใช้รูปบัญชี Google
+                  </button>
+                )}
+                {photoSaved && (
+                  <span className="text-xs text-emerald-200 font-medium inline-flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    อัปเดตรูปโปรไฟล์แล้ว
+                  </span>
+                )}
+              </div>
+              {photoError && (
+                <p className="text-xs text-red-100 bg-red-900/40 border border-red-300/40 rounded-lg px-2.5 py-1 mt-1">
+                  {photoError}
+                </p>
+              )}
             </div>
           </div>
 
@@ -274,6 +395,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         <img
                           src={imgSrc}
                           alt={`ภาพประกอบ ${post.title} (${idx + 1})`}
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                       </button>
@@ -324,20 +446,81 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </div>
           <div className="divide-y divide-slate-100">
             {mySharedPlcPosts.map((post) => (
-              <div key={post.id} className="py-3 first:pt-0 last:pb-0">
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-emerald-700">{post.category}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{post.group}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{post.createdAt}</span>
+              <div key={post.id} className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <span className="font-semibold text-emerald-700">{post.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{post.group}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{post.createdAt}</span>
+                  </div>
+                  <p className="mt-1 text-sm font-bold text-slate-900">{post.title}</p>
+                  <p className="mt-0.5 text-xs text-slate-600 line-clamp-2">{post.summary}</p>
                 </div>
-                <p className="mt-1 text-sm font-bold text-slate-900">{post.title}</p>
-                <p className="mt-0.5 text-xs text-slate-600 line-clamp-2">{post.summary}</p>
+                {onDeletePlcPost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeletePostId(post.id);
+                      setConfirmDeletePostTitle(post.title);
+                    }}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    ลบ
+                  </button>
+                )}
               </div>
             ))}
           </div>
         </section>
+      )}
+
+      {confirmDeletePostId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">ยืนยันลบโพสต์ในชุมชน PLC?</h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  คุณต้องการลบเรื่อง “{confirmDeletePostTitle}” ใช่หรือไม่ ข้อมูลที่ลบจะไม่สามารถกู้คืนได้
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingPost}
+                onClick={() => setConfirmDeletePostId(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={deletingPost}
+                onClick={async () => {
+                  if (!onDeletePlcPost) return;
+                  setDeletingPost(true);
+                  try {
+                    await onDeletePlcPost(confirmDeletePostId);
+                    setConfirmDeletePostId(null);
+                  } finally {
+                    setDeletingPost(false);
+                  }
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {deletingPost && <Loader2 className="w-4 h-4 animate-spin" />}
+                ยืนยันลบโพสต์
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {lightboxImage && (
@@ -359,7 +542,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </button>
             <img
               src={lightboxImage}
-              alt="ภาพประกอบ PLC ขยายเต็ม"
+              alt="รูปภาพขยายเต็ม"
+              referrerPolicy="no-referrer"
               className="w-full max-h-[82vh] object-contain rounded-xl bg-slate-100"
             />
           </div>

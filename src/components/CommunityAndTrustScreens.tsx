@@ -16,6 +16,8 @@ import {
   Sparkles,
   AlertCircle,
   X,
+  Pencil,
+  Loader2,
 } from 'lucide-react';
 import { ScoachState, PlcPost, PrivacyConsentSettings } from '../types';
 import { MAX_PLC_IMAGES, processImageForPdpa } from '../utils/pdpaImage';
@@ -40,15 +42,43 @@ const PLC_GROUPS = ['ทั้งหมด', ...EIGHT_LEARNING_AREAS, 'อื่
 export const PlcCommunityScreen: React.FC<{
   state: ScoachState;
   currentUserName?: string;
+  currentUserUid?: string;
   onAddPost: (
     post: Omit<PlcPost, 'id' | 'likes' | 'likedByMe' | 'savedByMe' | 'comments' | 'createdAt'>
   ) => void;
+  onUpdatePost?: (
+    postId: string,
+    updates: {
+      title: string;
+      summary: string;
+      group: string;
+      category: PlcPost['category'];
+      images: string[];
+      pdpaConfirmed: boolean;
+    }
+  ) => Promise<void> | void;
+  onDeletePost?: (postId: string) => Promise<void> | void;
   onToggleLike: (postId: string) => void;
   onToggleSave: (postId: string) => void;
   onAddComment: (postId: string, text: string) => void;
-}> = ({ state, currentUserName, onAddPost, onToggleLike, onToggleSave, onAddComment }) => {
+  onUpdateComment?: (postId: string, commentId: string, newText: string) => void;
+  onDeleteComment?: (postId: string, commentId: string) => void;
+}> = ({
+  state,
+  currentUserName,
+  currentUserUid,
+  onAddPost,
+  onUpdatePost,
+  onDeletePost,
+  onToggleLike,
+  onToggleSave,
+  onAddComment,
+  onUpdateComment,
+  onDeleteComment,
+}) => {
   const [selectedGroup, setSelectedGroup] = useState('ทั้งหมด');
   const [showComposer, setShowComposer] = useState(false);
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [group, setGroup] = useState('วิทยาศาสตร์และเทคโนโลยี');
   const [category, setCategory] = useState<PlcPost['category']>('แบ่งปันแผนการสอน');
@@ -56,10 +86,23 @@ export const PlcCommunityScreen: React.FC<{
   const [images, setImages] = useState<string[]>([]);
   const [pdpaConfirmed, setPdpaConfirmed] = useState(false);
   const [processingImages, setProcessingImages] = useState(false);
+  const [savingPost, setSavingPost] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [editingImageIndex, setEditingImageIndex] = useState<number | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
+  const [confirmDeletePost, setConfirmDeletePost] = useState<PlcPost | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+  const [editingComment, setEditingComment] = useState<{
+    postId: string;
+    commentId: string;
+    text: string;
+  } | null>(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState<{
+    postId: string;
+    commentId: string;
+    text: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const visiblePosts =
@@ -123,15 +166,59 @@ export const PlcCommunityScreen: React.FC<{
     setUploadError(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const resetComposer = () => {
+    setEditingPostId(null);
+    setTitle('');
+    setGroup('วิทยาศาสตร์และเทคโนโลยี');
+    setCategory('แบ่งปันแผนการสอน');
+    setSummary('');
+    setImages([]);
+    setPdpaConfirmed(false);
+    setUploadError(null);
+  };
+
+  const handleStartEditPost = (post: PlcPost) => {
+    setEditingPostId(post.id);
+    setGroup(post.group || 'วิทยาศาสตร์และเทคโนโลยี');
+    setCategory(post.category);
+    setTitle(post.title);
+    setSummary(post.summary);
+    setImages(post.images ? [...post.images] : []);
+    setPdpaConfirmed(post.images && post.images.length > 0 ? Boolean(post.pdpaConfirmed) : false);
+    setUploadError(null);
+    setShowComposer(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !summary.trim()) return;
+    if (!title.trim() || !summary.trim() || savingPost) return;
     if (images.length > 0 && !pdpaConfirmed) {
       setUploadError(
         'กรุณาติ๊กยืนยันการปฏิบัติตามกฎหมาย PDPA ด้านล่างก่อนเผยแพร่รูปภาพในชุมชน PLC'
       );
       return;
     }
+
+    if (editingPostId && onUpdatePost) {
+      setSavingPost(true);
+      try {
+        await onUpdatePost(editingPostId, {
+          title: title.trim(),
+          summary: summary.trim(),
+          group,
+          category,
+          images,
+          pdpaConfirmed: images.length > 0 ? pdpaConfirmed : true,
+        });
+        resetComposer();
+        setShowComposer(false);
+      } finally {
+        setSavingPost(false);
+      }
+      return;
+    }
+
     onAddPost({
       author: currentUserName || (state.role === 'supervisor' ? 'ศึกษานิเทศก์' : 'ครูผู้สอน'),
       school: state.schoolName,
@@ -142,11 +229,7 @@ export const PlcCommunityScreen: React.FC<{
       images,
       pdpaConfirmed: images.length > 0 ? pdpaConfirmed : true,
     });
-    setTitle('');
-    setSummary('');
-    setImages([]);
-    setPdpaConfirmed(false);
-    setUploadError(null);
+    resetComposer();
     setShowComposer(false);
   };
 
@@ -162,7 +245,16 @@ export const PlcCommunityScreen: React.FC<{
           </p>
         </div>
         <button
-          onClick={() => setShowComposer((v) => !v)}
+          type="button"
+          onClick={() => {
+            if (showComposer) {
+              resetComposer();
+              setShowComposer(false);
+            } else {
+              resetComposer();
+              setShowComposer(true);
+            }
+          }}
           className="min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
@@ -189,7 +281,9 @@ export const PlcCommunityScreen: React.FC<{
 
       {showComposer && (
         <form onSubmit={handleSubmit} className="rounded-2xl bg-white border border-sky-200 p-5 space-y-4">
-          <h2 className="text-base font-semibold text-slate-900">แบ่งปันไอเดียหรือปรึกษาเพื่อนครู</h2>
+          <h2 className="text-base font-semibold text-slate-900">
+            {editingPostId ? 'แก้ไขโพสต์ในชุมชน PLC' : 'แบ่งปันไอเดียหรือปรึกษาเพื่อนครู'}
+          </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <select
               value={group}
@@ -351,20 +445,22 @@ export const PlcCommunityScreen: React.FC<{
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={savingPost}
               onClick={() => {
+                resetComposer();
                 setShowComposer(false);
-                setUploadError(null);
               }}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 disabled:opacity-60"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              disabled={processingImages}
-              className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60"
+              disabled={processingImages || savingPost}
+              className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center gap-2"
             >
-              โพสต์ลงวง PLC
+              {savingPost && <Loader2 className="w-4 h-4 animate-spin" />}
+              {editingPostId ? 'บันทึกการแก้ไขโพสต์' : 'โพสต์ลงวง PLC'}
             </button>
           </div>
         </form>
@@ -377,95 +473,210 @@ export const PlcCommunityScreen: React.FC<{
             ยังไม่มีโพสต์ในกลุ่ม {selectedGroup} — กด “แบ่งปันในวง PLC” เพื่อเริ่มวงแลกเปลี่ยนได้เลย
           </div>
         ) : (
-          visiblePosts.map((post) => (
-            <article key={post.id} className="rounded-2xl bg-white border border-slate-200 p-5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-sky-700">{post.category}</span>
-                <span aria-hidden="true">·</span>
-                <span>{post.group}</span>
-                <span aria-hidden="true">·</span>
-                <span>{post.createdAt}</span>
-              </div>
-              <h2 className="mt-1.5 text-base sm:text-lg font-bold text-slate-900">{post.title}</h2>
-              <p className="mt-1 text-xs text-slate-500">
-                โดย <span className="font-medium text-slate-700">{post.author}</span> · {post.school}
-              </p>
-              <p className="mt-3 text-sm text-slate-700 leading-relaxed">{post.summary}</p>
+          visiblePosts.map((post) => {
+            const isOwnPost = post.authorUid
+              ? post.authorUid === currentUserUid
+              : Boolean(currentUserName && post.author === currentUserName);
 
-              {post.images && post.images.length > 0 && (
-                <div className="mt-3.5 space-y-2">
-                  <div
-                    className={`grid gap-2.5 ${
-                      post.images.length === 1
-                        ? 'grid-cols-1 sm:max-w-md'
-                        : post.images.length === 2
-                          ? 'grid-cols-2'
-                          : 'grid-cols-2 sm:grid-cols-3'
+            return (
+              <article key={post.id} className="rounded-2xl bg-white border border-slate-200 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="font-semibold text-sky-700">{post.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{post.group}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{post.createdAt}</span>
+                  </div>
+                  {isOwnPost && (onUpdatePost || onDeletePost) && (
+                    <div className="flex items-center gap-1.5">
+                      {onUpdatePost && (
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditPost(post)}
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-700 inline-flex items-center gap-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          แก้ไข
+                        </button>
+                      )}
+                      {onDeletePost && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePost(post)}
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          ลบ
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <h2 className="mt-1.5 text-base sm:text-lg font-bold text-slate-900">{post.title}</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  โดย <span className="font-medium text-slate-700">{post.author}</span> · {post.school}
+                </p>
+                <p className="mt-3 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">{post.summary}</p>
+
+                {post.images && post.images.length > 0 && (
+                  <div className="mt-3.5 space-y-2">
+                    <div
+                      className={`grid gap-2.5 ${
+                        post.images.length === 1
+                          ? 'grid-cols-1 sm:max-w-md'
+                          : post.images.length === 2
+                            ? 'grid-cols-2'
+                            : 'grid-cols-2 sm:grid-cols-3'
+                      }`}
+                    >
+                      {post.images.map((imgSrc, imgIdx) => (
+                        <button
+                          key={`${post.id}-img-${imgIdx}`}
+                          type="button"
+                          onClick={() => setLightboxImage(imgSrc)}
+                          className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100 text-left focus:outline-none focus:ring-2 focus:ring-sky-500"
+                        >
+                          <img
+                            src={imgSrc}
+                            alt={`ภาพประกอบโพสต์ ${post.title} (${imgIdx + 1})`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-emerald-700 font-medium flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      ภาพประกอบผ่านการยืนยันตามกฎหมาย PDPA และตัดข้อมูลพิกัด/EXIF แล้ว
+                    </p>
+                  </div>
+                )}
+
+                <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={() => onToggleLike(post.id)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                      post.likedByMe
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
-                    {post.images.map((imgSrc, imgIdx) => (
-                      <button
-                        key={`${post.id}-img-${imgIdx}`}
-                        type="button"
-                        onClick={() => setLightboxImage(imgSrc)}
-                        className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-slate-200 bg-slate-100 text-left focus:outline-none focus:ring-2 focus:ring-sky-500"
-                      >
-                        <img
-                          src={imgSrc}
-                          alt={`ภาพประกอบโพสต์ ${post.title} (${imgIdx + 1})`}
-                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[11px] text-emerald-700 font-medium flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    ภาพประกอบผ่านการยืนยันตามกฎหมาย PDPA และตัดข้อมูลพิกัด/EXIF แล้ว
-                  </p>
+                    <Heart className={`w-4 h-4 ${post.likedByMe ? 'fill-emerald-600' : ''}`} />
+                    ให้กำลังใจ ({post.likes})
+                  </button>
+                  <button
+                    onClick={() => onToggleSave(post.id)}
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                      post.savedByMe
+                        ? 'bg-sky-50 text-sky-700'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Bookmark className={`w-4 h-4 ${post.savedByMe ? 'fill-sky-600' : ''}`} />
+                    {post.savedByMe ? 'บันทึกไว้แล้ว' : 'เก็บไว้นำไปใช้'}
+                  </button>
+                  <span className="text-xs text-slate-500 flex items-center gap-1.5 ml-auto">
+                    <MessageCircle className="w-4 h-4" />
+                    {post.comments.length} ความคิดเห็น
+                  </span>
                 </div>
-              )}
 
-              <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-3">
-                <button
-                  onClick={() => onToggleLike(post.id)}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                    post.likedByMe
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Heart className={`w-4 h-4 ${post.likedByMe ? 'fill-emerald-600' : ''}`} />
-                  ให้กำลังใจ ({post.likes})
-                </button>
-                <button
-                  onClick={() => onToggleSave(post.id)}
-                  className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                    post.savedByMe
-                      ? 'bg-sky-50 text-sky-700'
-                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Bookmark className={`w-4 h-4 ${post.savedByMe ? 'fill-sky-600' : ''}`} />
-                  {post.savedByMe ? 'บันทึกไว้แล้ว' : 'เก็บไว้นำไปใช้'}
-                </button>
-                <span className="text-xs text-slate-500 flex items-center gap-1.5 ml-auto">
-                  <MessageCircle className="w-4 h-4" />
-                  {post.comments.length} ความคิดเห็น
-                </span>
-              </div>
+                {/* Comments */}
+                <div className="mt-3 space-y-2">
+                  {post.comments.map((c) => {
+                    const isOwnComment = c.authorUid
+                      ? c.authorUid === currentUserUid
+                      : Boolean(currentUserName && c.author === currentUserName);
+                    const isEditingThisComment =
+                      editingComment?.postId === post.id && editingComment?.commentId === c.id;
 
-              {/* Comments */}
-              <div className="mt-3 space-y-2">
-                {post.comments.map((c) => (
-                  <div key={c.id} className="p-3 rounded-xl bg-slate-50 text-xs">
-                    <div className="flex items-center gap-2 text-slate-500">
-                      <span className="font-semibold text-slate-800">{c.author}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{c.roleLabel}</span>
-                    </div>
-                    <p className="mt-1 text-slate-700 text-sm">{c.text}</p>
-                  </div>
-                ))}
+                    return (
+                      <div key={c.id} className="p-3 rounded-xl bg-slate-50 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-slate-500 min-w-0">
+                            <span className="font-semibold text-slate-800 truncate">{c.author}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{c.roleLabel}</span>
+                          </div>
+                          {isOwnComment && (onUpdateComment || onDeleteComment) && !isEditingThisComment && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {onUpdateComment && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingComment({
+                                      postId: post.id,
+                                      commentId: c.id,
+                                      text: c.text,
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:text-sky-700 hover:border-sky-200 inline-flex items-center gap-1"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  แก้ไข
+                                </button>
+                              )}
+                              {onDeleteComment && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteComment({
+                                      postId: post.id,
+                                      commentId: c.id,
+                                      text: c.text,
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded-md border border-red-200 bg-red-50 text-[11px] font-medium text-red-700 hover:bg-red-100 inline-flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  ลบ
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {isEditingThisComment ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!editingComment.text.trim()) return;
+                              onUpdateComment?.(post.id, c.id, editingComment.text);
+                              setEditingComment(null);
+                            }}
+                            className="flex flex-wrap items-center gap-2 pt-1"
+                          >
+                            <input
+                              type="text"
+                              value={editingComment.text}
+                              onChange={(e) =>
+                                setEditingComment((prev) =>
+                                  prev ? { ...prev, text: e.target.value } : null
+                                )
+                              }
+                              className="flex-1 min-w-[180px] min-h-[36px] px-3 rounded-lg border border-sky-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setEditingComment(null)}
+                              className="min-h-[36px] px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                            >
+                              ยกเลิก
+                            </button>
+                            <button
+                              type="submit"
+                              className="min-h-[36px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                            >
+                              บันทึก
+                            </button>
+                          </form>
+                        ) : (
+                          <p className="mt-1 text-slate-700 text-sm">{c.text}</p>
+                        )}
+                      </div>
+                    );
+                  })}
 
                 <form
                   onSubmit={(e) => {
@@ -496,7 +707,8 @@ export const PlcCommunityScreen: React.FC<{
                 </form>
               </div>
             </article>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -556,8 +768,98 @@ export const PlcCommunityScreen: React.FC<{
             <img
               src={lightboxImage}
               alt="ภาพประกอบ PLC ขยายเต็ม"
+              referrerPolicy="no-referrer"
               className="w-full max-h-[82vh] object-contain rounded-xl bg-slate-100"
             />
+          </div>
+        </div>
+      )}
+
+      {confirmDeletePost && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">ยืนยันลบโพสต์ในชุมชน PLC?</h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  คุณต้องการลบเรื่อง “{confirmDeletePost.title}” ใช่หรือไม่ ข้อมูลที่ลบจะไม่สามารถกู้คืนได้
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingPostId === confirmDeletePost.id}
+                onClick={() => setConfirmDeletePost(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={deletingPostId === confirmDeletePost.id}
+                onClick={async () => {
+                  if (!onDeletePost) return;
+                  setDeletingPostId(confirmDeletePost.id);
+                  try {
+                    await onDeletePost(confirmDeletePost.id);
+                    if (editingPostId === confirmDeletePost.id) {
+                      resetComposer();
+                      setShowComposer(false);
+                    }
+                    setConfirmDeletePost(null);
+                  } finally {
+                    setDeletingPostId(null);
+                  }
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700 inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {deletingPostId === confirmDeletePost.id && (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                )}
+                ยืนยันลบโพสต์
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteComment && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">ยืนยันลบความคิดเห็นนี้?</h3>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-3">
+                  “{confirmDeleteComment.text}”
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteComment(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteComment?.(confirmDeleteComment.postId, confirmDeleteComment.commentId);
+                  setConfirmDeleteComment(null);
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700"
+              >
+                ยืนยันลบความคิดเห็น
+              </button>
+            </div>
           </div>
         </div>
       )}
