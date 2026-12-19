@@ -25,6 +25,9 @@ import {
   XCircle,
   Lock,
   BookMarked,
+  BookOpenCheck,
+  ClipboardCheck,
+  X,
 } from 'lucide-react';
 import {
   ScoachState,
@@ -32,11 +35,19 @@ import {
   CoachingRecord,
   SupervisorDirectoryEntry,
   TeacherDirectoryEntry,
+  CoachingAttachmentSlot,
+  TeacherPostSupervisionReflection,
+  SupervisorResultRecord,
   SUBJECT_GROUPS,
   SUPERVISOR_ALL_SUBJECT_GROUP,
 } from '../types';
 import { processImageForPdpa } from '../utils/pdpaImage';
 import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
+import {
+  SharedPostSupervisionSummaries,
+  SupervisorResultModal,
+  TeacherReflectionModal,
+} from './CoachingPostSupervisionSections';
 
 /* =========================================================
    02. Supervision Plan & Needs Analysis Screen
@@ -418,7 +429,7 @@ const PREP_QUICK_CHIPS = [
   'ปรึกษาเกณฑ์การวัดและประเมินผลตามสภาพจริง',
 ];
 
-const MAX_INLINE_PREP_BYTES = 700 * 1024;
+const MAX_INLINE_PREP_BYTES = 180 * 1024;
 
 type PreparedCoachingFile = {
   dataUrl?: string;
@@ -618,6 +629,23 @@ export const CoachingRecordScreen: React.FC<{
   ) => Promise<void> | void;
   onDeleteCoaching?: (recordId: string) => Promise<void> | void;
   onLoadCoachingAttachment?: (rec: CoachingRecord) => Promise<string | null>;
+  onLoadCoachingSlotAttachment?: (
+    rec: CoachingRecord,
+    slot: CoachingAttachmentSlot
+  ) => Promise<string | null>;
+  onSaveTeacherReflection?: (
+    recordId: string,
+    reflection: Omit<
+      TeacherPostSupervisionReflection,
+      'submittedByUid' | 'submittedByName' | 'updatedAt'
+    >,
+    options?: { chunkedFile?: File; removeEvidence?: boolean }
+  ) => Promise<void>;
+  onSaveSupervisionResult?: (
+    recordId: string,
+    result: Omit<SupervisorResultRecord, 'submittedByUid' | 'submittedByName' | 'updatedAt'>,
+    options?: { chunkedFile?: File; removeEvidenceFile?: boolean }
+  ) => Promise<void>;
   onUpdateFollowUp?: (
     recordId: string,
     followUp: {
@@ -642,6 +670,9 @@ export const CoachingRecordScreen: React.FC<{
   onUpdateCoaching,
   onDeleteCoaching,
   onLoadCoachingAttachment,
+  onLoadCoachingSlotAttachment,
+  onSaveTeacherReflection,
+  onSaveSupervisionResult,
   onUpdateFollowUp,
 }) => {
   const isTeacherView = state.role === 'teacher';
@@ -700,6 +731,10 @@ export const CoachingRecordScreen: React.FC<{
     useState<NonNullable<CoachingRecord['followUpOutcome']>>('ดีขึ้น');
   const [followUpNote, setFollowUpNote] = useState('');
   const [downloadingRecId, setDownloadingRecId] = useState<string | null>(null);
+  const [downloadingSlotKey, setDownloadingSlotKey] = useState<string | null>(null);
+  const [reflectionModalRecordId, setReflectionModalRecordId] = useState<string | null>(null);
+  const [resultModalRecordId, setResultModalRecordId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; alt: string } | null>(null);
 
   useEffect(() => {
     if (
@@ -1146,6 +1181,38 @@ export const CoachingRecordScreen: React.FC<{
       console.error('Failed to download prep file:', err);
     } finally {
       setDownloadingRecId(null);
+    }
+  };
+
+  const handleDownloadSlotFile = async (
+    rec: CoachingRecord,
+    slot: CoachingAttachmentSlot,
+    fileName: string
+  ) => {
+    const loader = onLoadCoachingSlotAttachment
+      ? (r: CoachingRecord) => onLoadCoachingSlotAttachment(r, slot)
+      : slot === 'prep'
+        ? onLoadCoachingAttachment
+        : undefined;
+    if (!loader) return;
+    const key = `${rec.id}:${slot}`;
+    setDownloadingSlotKey(key);
+    try {
+      const url = await loader(rec);
+      if (!url) return;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      if (url.startsWith('blob:')) {
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      }
+    } catch (err) {
+      console.error('Failed to download evidence file:', err);
+    } finally {
+      setDownloadingSlotKey(null);
     }
   };
 
@@ -2177,6 +2244,70 @@ export const CoachingRecordScreen: React.FC<{
                   </div>
                 )}
 
+                {/* Post-Confirmation Actions: Teacher Reflection & Supervisor Result Buttons */}
+                {(() => {
+                  const isPostConfirmReady = confirmStatus === 'ยืนยันแล้ว' || !isScheduled;
+                  const canEditTeacherRef = Boolean(
+                    onSaveTeacherReflection &&
+                      (isTeacherView ||
+                        (currentUserUid &&
+                          (rec.teacherUid === currentUserUid ||
+                            (rec.createdByUid === currentUserUid &&
+                              rec.supervisorUid !== currentUserUid))))
+                  );
+                  const canEditSupRes = Boolean(
+                    onSaveSupervisionResult &&
+                      !isTeacherView &&
+                      (isAdminUser || (currentUserUid && rec.supervisorUid === currentUserUid))
+                  );
+                  const showActionRow =
+                    isPostConfirmReady && (canEditTeacherRef || canEditSupRes);
+
+                  return (
+                    <>
+                      {showActionRow && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {canEditTeacherRef && (
+                            <button
+                              type="button"
+                              onClick={() => setReflectionModalRecordId(rec.id)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <BookOpenCheck className="w-3.5 h-3.5" />
+                              {rec.teacherReflection
+                                ? 'แก้ไขสะท้อนคิดหลังรับการนิเทศ'
+                                : 'สะท้อนคิดหลังรับการนิเทศ'}
+                            </button>
+                          )}
+                          {canEditSupRes && (
+                            <button
+                              type="button"
+                              onClick={() => setResultModalRecordId(rec.id)}
+                              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <ClipboardCheck className="w-3.5 h-3.5" />
+                              {rec.supervisionResult
+                                ? 'แก้ไขบันทึกผลการนิเทศ'
+                                : 'บันทึกผลการนิเทศ'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <SharedPostSupervisionSummaries
+                        record={rec}
+                        canEditTeacherReflection={canEditTeacherRef}
+                        canEditSupervisionResult={canEditSupRes}
+                        onEditTeacherReflection={() => setReflectionModalRecordId(rec.id)}
+                        onEditSupervisionResult={() => setResultModalRecordId(rec.id)}
+                        onDownloadSlotFile={handleDownloadSlotFile}
+                        downloadingKey={downloadingSlotKey}
+                        onPreviewImage={(url, alt) => setLightboxImage({ url, alt })}
+                      />
+                    </>
+                  );
+                })()}
+
                 {/* Follow-up Outcome Summary Box */}
                 {(rec.followUpOutcome || rec.followUpNote) && !isEditingFollowUp && (
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm space-y-1">
@@ -2379,6 +2510,67 @@ export const CoachingRecordScreen: React.FC<{
                 ยืนยันลบข้อมูล
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Teacher Post-Supervision Reflection Modal */}
+      {reflectionModalRecordId &&
+        onSaveTeacherReflection &&
+        (() => {
+          const targetRec = state.coachingRecords.find((r) => r.id === reflectionModalRecordId);
+          if (!targetRec) return null;
+          return (
+            <TeacherReflectionModal
+              record={targetRec}
+              onClose={() => setReflectionModalRecordId(null)}
+              onSave={onSaveTeacherReflection}
+            />
+          );
+        })()}
+
+      {/* Supervisor Result Modal */}
+      {resultModalRecordId &&
+        onSaveSupervisionResult &&
+        (() => {
+          const targetRec = state.coachingRecords.find((r) => r.id === resultModalRecordId);
+          if (!targetRec) return null;
+          return (
+            <SupervisorResultModal
+              record={targetRec}
+              onClose={() => setResultModalRecordId(null)}
+              onSave={onSaveSupervisionResult}
+            />
+          );
+        })()}
+
+      {/* Evidence Image Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-3xl w-full rounded-2xl bg-slate-950 p-2 border border-slate-700 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="ปิดภาพขยาย"
+              className="absolute top-3 right-3 z-10 w-9 h-9 rounded-full bg-slate-900/80 text-white hover:bg-slate-800 flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.alt}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[82vh] object-contain rounded-xl"
+            />
+            <p className="text-center text-xs text-slate-300 py-2 px-3 truncate">
+              {lightboxImage.alt}
+            </p>
           </div>
         </div>
       )}

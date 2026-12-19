@@ -243,6 +243,66 @@ service cloud.firestore {
       );
     }
 
+    function isValidSharedGoal(data, goalId) {
+      return data.keys().hasAll([
+          'id', 'createdByUid', 'supervisorUid', 'supervisorName', 'supervisorRole',
+          'teacherName', 'schoolName', 'goalConfirmation', 'confirmedByUid',
+          'confirmedByName', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'createdByUid', 'supervisorUid', 'supervisorName', 'supervisorRole',
+          'teacherUid', 'teacherName', 'schoolName', 'goalConfirmation',
+          'confirmedByUid', 'confirmedByName', 'payload', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == goalId
+        && isValidId(data.createdByUid)
+        && isValidId(data.supervisorUid)
+        && data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 120
+        && data.supervisorRole in ['supervisor', 'admin']
+        && (!('teacherUid' in data) || (data.teacherUid is string && data.teacherUid.size() <= 128))
+        && data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 150
+        && data.goalConfirmation in ['รอ ศน. ยืนยัน', 'ยืนยันแล้ว', 'ปฏิเสธ']
+        && data.confirmedByUid is string && data.confirmedByUid.size() <= 128
+        && data.confirmedByName is string && data.confirmedByName.size() <= 120
+        && data.payload is map
+        && data.payload.keys().hasAll(['title', 'subject', 'description', 'milestones', 'updatedAt'])
+        && data.payload.title is string && data.payload.title.size() >= 1 && data.payload.title.size() <= 300
+        && data.payload.subject is string && data.payload.subject.size() >= 1 && data.payload.subject.size() <= 150
+        && data.payload.description is string && data.payload.description.size() <= 2000
+        && data.payload.milestones is list && data.payload.milestones.size() <= 30
+        && data.payload.updatedAt is string && data.payload.updatedAt.size() >= 1 && data.payload.updatedAt.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedGoalChunk(data, goalId, chunkId) {
+      return data.keys().hasAll(['id', 'goalId', 'ownerUid', 'chunkIndex', 'data', 'createdAt'])
+        && data.keys().hasOnly(['id', 'goalId', 'ownerUid', 'chunkIndex', 'data', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == chunkId
+        && isValidId(data.goalId)
+        && data.goalId == goalId
+        && isValidId(data.ownerUid)
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 40
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 960000
+        && data.createdAt is timestamp;
+    }
+
+    function canAccessSharedGoal(goalId) {
+      return isSignedIn() && (
+        isAdmin() || (
+          exists(/databases/$(database)/documents/sharedGoals/$(goalId)) && (
+            get(/databases/$(database)/documents/sharedGoals/$(goalId)).data.createdByUid == request.auth.uid ||
+            get(/databases/$(database)/documents/sharedGoals/$(goalId)).data.supervisorUid == request.auth.uid ||
+            ('teacherUid' in get(/databases/$(database)/documents/sharedGoals/$(goalId)).data &&
+              get(/databases/$(database)/documents/sharedGoals/$(goalId)).data.teacherUid == request.auth.uid)
+          )
+        )
+      );
+    }
+
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if isAdmin();
@@ -596,6 +656,147 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isValidId(appointmentId) && isValidId(chunkId) && canAccessAppointment(appointmentId);
+      }
+    }
+
+    match /sharedGoals/{goalId} {
+      allow get: if isValidId(goalId)
+        && isSignedIn()
+        && (
+          existing().createdByUid == request.auth.uid ||
+          existing().supervisorUid == request.auth.uid ||
+          ('teacherUid' in existing() && existing().teacherUid == request.auth.uid) ||
+          isAdmin()
+        );
+      allow list: if isSignedIn()
+        && (
+          resource.data.createdByUid == request.auth.uid ||
+          resource.data.supervisorUid == request.auth.uid ||
+          resource.data.teacherUid == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow create: if isValidId(goalId)
+        && isSignedIn()
+        && isValidSharedGoal(incoming(), goalId)
+        && (incoming().createdByUid == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTargetSupervisorRegistered(incoming().supervisorUid)
+        && (
+          (
+            incoming().goalConfirmation == 'รอ ศน. ยืนยัน'
+            && incoming().confirmedByUid == ''
+            && incoming().confirmedByName == ''
+          ) ||
+          (
+            incoming().goalConfirmation == 'ยืนยันแล้ว' && (
+              isAdmin() ||
+              (
+                incoming().supervisorUid == request.auth.uid &&
+                isRegisteredSupervisorOrAdmin(request.auth.uid) &&
+                incoming().confirmedByUid == request.auth.uid &&
+                incoming().confirmedByName.size() >= 1
+              )
+            )
+          )
+        );
+
+      allow update: if isValidId(goalId)
+        && isSignedIn()
+        && isValidSharedGoal(incoming(), goalId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isTargetSupervisorRegistered(incoming().supervisorUid)
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherUid', 'teacherName', 'schoolName',
+              'goalConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().supervisorUid == request.auth.uid &&
+            isRegisteredSupervisorOrAdmin(request.auth.uid) &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisorName == existing().supervisorName &&
+            incoming().supervisorRole == existing().supervisorRole &&
+            incoming().teacherName == existing().teacherName &&
+            incoming().schoolName == existing().schoolName &&
+            (
+              (incoming().goalConfirmation == 'รอ ศน. ยืนยัน' && incoming().confirmedByUid == '' && incoming().confirmedByName == '') ||
+              (incoming().goalConfirmation in ['ยืนยันแล้ว', 'ปฏิเสธ'] && incoming().confirmedByUid == request.auth.uid && incoming().confirmedByName.size() >= 1)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'goalConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().createdByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'supervisorUid', 'supervisorName', 'supervisorRole', 'teacherUid', 'teacherName', 'schoolName',
+              'goalConfirmation', 'confirmedByUid', 'confirmedByName', 'payload', 'updatedAt'
+            ]) &&
+            (
+              (
+                incoming().goalConfirmation == 'รอ ศน. ยืนยัน' &&
+                incoming().confirmedByUid == '' &&
+                incoming().confirmedByName == ''
+              ) ||
+              (
+                existing().goalConfirmation in ['ยืนยันแล้ว', 'ปฏิเสธ'] &&
+                incoming().supervisorUid == existing().supervisorUid &&
+                incoming().goalConfirmation == existing().goalConfirmation &&
+                incoming().confirmedByUid == existing().confirmedByUid &&
+                incoming().confirmedByName == existing().confirmedByName
+              ) ||
+              (
+                incoming().supervisorUid == request.auth.uid &&
+                isRegisteredSupervisorOrAdmin(request.auth.uid) &&
+                incoming().goalConfirmation in ['ยืนยันแล้ว', 'ปฏิเสธ'] &&
+                incoming().confirmedByUid == request.auth.uid &&
+                incoming().confirmedByName.size() >= 1
+              )
+            )
+          ) ||
+          (
+            'teacherUid' in existing() &&
+            existing().teacherUid == request.auth.uid &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisorName == existing().supervisorName &&
+            incoming().supervisorRole == existing().supervisorRole &&
+            incoming().teacherName == existing().teacherName &&
+            incoming().schoolName == existing().schoolName &&
+            incoming().goalConfirmation == existing().goalConfirmation &&
+            incoming().confirmedByUid == existing().confirmedByUid &&
+            incoming().confirmedByName == existing().confirmedByName &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'payload', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(goalId)
+        && isSignedIn()
+        && (existing().createdByUid == request.auth.uid || existing().supervisorUid == request.auth.uid || isAdmin());
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(goalId) && isValidId(chunkId) && canAccessSharedGoal(goalId);
+        allow list: if isValidId(goalId) && canAccessSharedGoal(goalId);
+
+        allow create: if isValidId(goalId)
+          && isValidId(chunkId)
+          && canAccessSharedGoal(goalId)
+          && isValidSharedGoalChunk(incoming(), goalId, chunkId)
+          && (incoming().ownerUid == request.auth.uid || isAdmin())
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(goalId) && isValidId(chunkId) && canAccessSharedGoal(goalId);
       }
     }
   }

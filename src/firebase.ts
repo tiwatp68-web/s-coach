@@ -25,10 +25,26 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
+  CoachingAttachmentSlot,
   CoachingRecord,
+  GoalEvidenceItem,
+  GoalLinkedRecordRef,
+  GoalLinkedSourceType,
+  GoalProgressEntry,
+  GoalProgressEntryType,
+  GoalSubActivity,
+  GrowthGoal,
+  GrowthMilestone,
+  MILESTONE_WORK_STATUS_OPTIONS,
+  MilestoneWorkStatus,
+  PdcaPhase,
   PlcPost,
+  SUPERVISOR_FOLLOW_UP_STATUS_OPTIONS,
   SupervisorDirectoryEntry,
+  SupervisorFollowUpStatus,
+  SupervisorResultRecord,
   TeacherDirectoryEntry,
+  TeacherPostSupervisionReflection,
 } from './types';
 import { isSafePlcImageDataUrl, MAX_PLC_IMAGES } from './utils/pdpaImage';
 
@@ -242,6 +258,12 @@ export async function signInWithGoogleForPersona(
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
 
+  const existingDisplayName =
+    existingSnap && existingSnap.exists() && typeof existingSnap.data().displayName === 'string'
+      ? (existingSnap.data().displayName as string).trim()
+      : '';
+  const effectiveDisplayName = (existingDisplayName || safeDisplayName).slice(0, 120);
+
   const existingPhotoUrl =
     existingSnap && existingSnap.exists() && typeof existingSnap.data().photoURL === 'string'
       ? (existingSnap.data().photoURL as string)
@@ -262,7 +284,7 @@ export async function signInWithGoogleForPersona(
   try {
     if (existingSnap && existingSnap.exists()) {
       await updateDoc(userDocRef, {
-        displayName: safeDisplayName,
+        displayName: effectiveDisplayName,
         photoURL: effectivePhotoUrl,
         persona,
         schoolName: effectiveSchool,
@@ -272,7 +294,7 @@ export async function signInWithGoogleForPersona(
     } else {
       await setDoc(userDocRef, {
         uid: user.uid,
-        displayName: safeDisplayName,
+        displayName: effectiveDisplayName,
         photoURL: effectivePhotoUrl,
         persona,
         schoolName: effectiveSchool,
@@ -303,7 +325,7 @@ export async function signInWithGoogleForPersona(
 
   const syncedProfile: UserWorkspaceProfile = {
     uid: user.uid,
-    displayName: safeDisplayName,
+    displayName: effectiveDisplayName,
     photoURL: effectivePhotoUrl,
     persona,
     schoolName: effectiveSchool,
@@ -375,6 +397,38 @@ export async function updateUserSubjectGroup(
       ]);
     }
     return cleanSubject;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserDisplayName(
+  uid: string,
+  displayName: string
+): Promise<string> {
+  const safeUid = uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${safeUid}`;
+  const cleanName = displayName.trim().slice(0, 120);
+  if (!cleanName) {
+    throw new Error('กรุณากรอกชื่อผู้ใช้งานอย่างน้อย 1 ตัวอักษร');
+  }
+  try {
+    await updateDoc(doc(db, 'users', safeUid), {
+      displayName: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+    const updatedProfile = await fetchUserWorkspaceProfile(safeUid).catch(() => null);
+    if (updatedProfile) {
+      await Promise.all([
+        syncSupervisorDirectoryEntry({ ...updatedProfile, displayName: cleanName }).catch(
+          () => undefined
+        ),
+        syncTeacherDirectoryEntry({ ...updatedProfile, displayName: cleanName }).catch(
+          () => undefined
+        ),
+      ]);
+    }
+    return cleanName;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1151,8 +1205,125 @@ export async function adminBackfillSupervisorDirectory(
   return adminBackfillMemberDirectories(users);
 }
 
+function cleanMap(raw: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v !== undefined) cleaned[k] = v;
+  }
+  return cleaned;
+}
+
+function sanitizeTeacherReflectionForPayload(
+  ref?: TeacherPostSupervisionReflection
+): Record<string, unknown> | undefined {
+  if (!ref) return undefined;
+  return cleanMap({
+    receivedFromSupervision: (ref.receivedFromSupervision || '').slice(0, 2000),
+    learnedFromCoaching: (ref.learnedFromCoaching || '').slice(0, 2000),
+    plannedImprovements: (ref.plannedImprovements || '').slice(0, 2000),
+    learningDevelopmentApproach: (ref.learningDevelopmentApproach || '').slice(0, 2000),
+    supportNeededFromSupervisor: (ref.supportNeededFromSupervisor || '').slice(0, 2000),
+    evidenceNote: ref.evidenceNote ? ref.evidenceNote.slice(0, 1500) : undefined,
+    evidenceLink: ref.evidenceLink ? ref.evidenceLink.slice(0, 600) : undefined,
+    evidenceDataUrl: ref.evidenceDataUrl,
+    evidenceFileName: ref.evidenceFileName ? ref.evidenceFileName.slice(0, 240) : undefined,
+    evidenceMimeType: ref.evidenceMimeType ? ref.evidenceMimeType.slice(0, 120) : undefined,
+    evidenceSizeBytes:
+      typeof ref.evidenceSizeBytes === 'number' ? ref.evidenceSizeBytes : undefined,
+    evidenceChunkCount:
+      typeof ref.evidenceChunkCount === 'number' ? ref.evidenceChunkCount : undefined,
+    submittedByUid: ref.submittedByUid ? ref.submittedByUid.slice(0, 128) : undefined,
+    submittedByName: ref.submittedByName ? ref.submittedByName.slice(0, 120) : undefined,
+    updatedAt: ref.updatedAt ? ref.updatedAt.slice(0, 80) : undefined,
+  });
+}
+
+function sanitizeSupervisionResultForPayload(
+  res?: SupervisorResultRecord
+): Record<string, unknown> | undefined {
+  if (!res) return undefined;
+  const safeImages = Array.isArray(res.evidenceImages)
+    ? res.evidenceImages.filter((u) => isSafePlcImageDataUrl(u)).slice(0, MAX_PLC_IMAGES)
+    : undefined;
+  return cleanMap({
+    supervisionTopicCovered: (res.supervisionTopicCovered || '').slice(0, 2000),
+    classroomObservation: (res.classroomObservation || '').slice(0, 2000),
+    teacherStrengths: (res.teacherStrengths || '').slice(0, 2000),
+    areasForGrowth: (res.areasForGrowth || '').slice(0, 2000),
+    coachingSuggestions: (res.coachingSuggestions || '').slice(0, 2000),
+    sharedDevelopmentPlan: (res.sharedDevelopmentPlan || '').slice(0, 2000),
+    evidenceImages: safeImages && safeImages.length > 0 ? safeImages : undefined,
+    evidenceLink: res.evidenceLink ? res.evidenceLink.slice(0, 600) : undefined,
+    evidenceFileDataUrl: res.evidenceFileDataUrl,
+    evidenceFileName: res.evidenceFileName ? res.evidenceFileName.slice(0, 240) : undefined,
+    evidenceFileMimeType: res.evidenceFileMimeType
+      ? res.evidenceFileMimeType.slice(0, 120)
+      : undefined,
+    evidenceFileSizeBytes:
+      typeof res.evidenceFileSizeBytes === 'number' ? res.evidenceFileSizeBytes : undefined,
+    evidenceFileChunkCount:
+      typeof res.evidenceFileChunkCount === 'number' ? res.evidenceFileChunkCount : undefined,
+    submittedByUid: res.submittedByUid ? res.submittedByUid.slice(0, 128) : undefined,
+    submittedByName: res.submittedByName ? res.submittedByName.slice(0, 120) : undefined,
+    updatedAt: res.updatedAt ? res.updatedAt.slice(0, 80) : undefined,
+  });
+}
+
+function parseTeacherReflection(raw: unknown): TeacherPostSupervisionReflection | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  return {
+    receivedFromSupervision: String(r.receivedFromSupervision || ''),
+    learnedFromCoaching: String(r.learnedFromCoaching || ''),
+    plannedImprovements: String(r.plannedImprovements || ''),
+    learningDevelopmentApproach: String(r.learningDevelopmentApproach || ''),
+    supportNeededFromSupervisor: String(r.supportNeededFromSupervisor || ''),
+    evidenceNote: typeof r.evidenceNote === 'string' ? r.evidenceNote : undefined,
+    evidenceLink: typeof r.evidenceLink === 'string' ? r.evidenceLink : undefined,
+    evidenceDataUrl: typeof r.evidenceDataUrl === 'string' ? r.evidenceDataUrl : undefined,
+    evidenceFileName: typeof r.evidenceFileName === 'string' ? r.evidenceFileName : undefined,
+    evidenceMimeType: typeof r.evidenceMimeType === 'string' ? r.evidenceMimeType : undefined,
+    evidenceSizeBytes: typeof r.evidenceSizeBytes === 'number' ? r.evidenceSizeBytes : undefined,
+    evidenceChunkCount:
+      typeof r.evidenceChunkCount === 'number' ? r.evidenceChunkCount : undefined,
+    submittedByUid: typeof r.submittedByUid === 'string' ? r.submittedByUid : undefined,
+    submittedByName: typeof r.submittedByName === 'string' ? r.submittedByName : undefined,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
+  };
+}
+
+function parseSupervisionResult(raw: unknown): SupervisorResultRecord | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const evidenceImages = Array.isArray(r.evidenceImages)
+    ? r.evidenceImages.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, MAX_PLC_IMAGES)
+    : undefined;
+  return {
+    supervisionTopicCovered: String(r.supervisionTopicCovered || ''),
+    classroomObservation: String(r.classroomObservation || ''),
+    teacherStrengths: String(r.teacherStrengths || ''),
+    areasForGrowth: String(r.areasForGrowth || ''),
+    coachingSuggestions: String(r.coachingSuggestions || ''),
+    sharedDevelopmentPlan: String(r.sharedDevelopmentPlan || ''),
+    evidenceImages: evidenceImages && evidenceImages.length > 0 ? evidenceImages : undefined,
+    evidenceLink: typeof r.evidenceLink === 'string' ? r.evidenceLink : undefined,
+    evidenceFileDataUrl:
+      typeof r.evidenceFileDataUrl === 'string' ? r.evidenceFileDataUrl : undefined,
+    evidenceFileName: typeof r.evidenceFileName === 'string' ? r.evidenceFileName : undefined,
+    evidenceFileMimeType:
+      typeof r.evidenceFileMimeType === 'string' ? r.evidenceFileMimeType : undefined,
+    evidenceFileSizeBytes:
+      typeof r.evidenceFileSizeBytes === 'number' ? r.evidenceFileSizeBytes : undefined,
+    evidenceFileChunkCount:
+      typeof r.evidenceFileChunkCount === 'number' ? r.evidenceFileChunkCount : undefined,
+    submittedByUid: typeof r.submittedByUid === 'string' ? r.submittedByUid : undefined,
+    submittedByName: typeof r.submittedByName === 'string' ? r.submittedByName : undefined,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : undefined,
+  };
+}
+
 function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
-  const raw: Record<string, unknown> = {
+  return cleanMap({
     date: (rec.date || 'วันนี้').slice(0, 60),
     format: rec.format || 'สนทนาสะท้อนคิด',
     topic: (rec.topic || 'ประเด็นร่วมพัฒนา').slice(0, 300),
@@ -1174,12 +1345,9 @@ function buildCoachingPayloadMap(rec: CoachingRecord): Record<string, unknown> {
     followUpNote: rec.followUpNote,
     followUpDate: rec.followUpDate,
     rejectionReason: rec.rejectionReason,
-  };
-  const cleaned: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (v !== undefined) cleaned[k] = v;
-  }
-  return cleaned;
+    teacherReflection: sanitizeTeacherReflectionForPayload(rec.teacherReflection),
+    supervisionResult: sanitizeSupervisionResultForPayload(rec.supervisionResult),
+  });
 }
 
 function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
@@ -1242,6 +1410,8 @@ function docToCoachingRecord(data: Record<string, unknown>): CoachingRecord {
     followUpOutcome: p.followUpOutcome as CoachingRecord['followUpOutcome'],
     followUpNote: typeof p.followUpNote === 'string' ? p.followUpNote : undefined,
     followUpDate: typeof p.followUpDate === 'string' ? p.followUpDate : undefined,
+    teacherReflection: parseTeacherReflection(p.teacherReflection),
+    supervisionResult: parseSupervisionResult(p.supervisionResult),
   };
 }
 
@@ -1404,7 +1574,24 @@ export async function saveSharedCoachingAppointment(
     } else {
       const existing = await getDoc(docRef);
       if (existing.exists()) {
-        await updateDoc(docRef, fields);
+        const existingPayload = (existing.data().payload as Record<string, unknown>) || {};
+        const nextPayload = { ...fields.payload };
+        if (
+          nextPayload.teacherReflection === undefined &&
+          existingPayload.teacherReflection !== undefined
+        ) {
+          nextPayload.teacherReflection = existingPayload.teacherReflection;
+        }
+        if (
+          nextPayload.supervisionResult === undefined &&
+          existingPayload.supervisionResult !== undefined
+        ) {
+          nextPayload.supervisionResult = existingPayload.supervisionResult;
+        }
+        await updateDoc(docRef, {
+          ...fields,
+          payload: nextPayload,
+        });
       } else {
         await setDoc(docRef, {
           id: safeId,
@@ -1419,16 +1606,72 @@ export async function saveSharedCoachingAppointment(
   }
 }
 
+export async function saveSharedCoachingPayloadSection(
+  appointmentId: string,
+  section: 'teacherReflection' | 'supervisionResult',
+  value: TeacherPostSupervisionReflection | SupervisorResultRecord
+): Promise<CoachingRecord | null> {
+  const safeId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `coachingAppointments/${safeId}`;
+  const docRef = doc(db, 'coachingAppointments', safeId);
+  try {
+    const existing = await getDoc(docRef);
+    if (!existing.exists()) {
+      return null;
+    }
+    const existingData = existing.data() as Record<string, unknown>;
+    const existingPayload = (existingData.payload as Record<string, unknown>) || {};
+    const sanitized =
+      section === 'teacherReflection'
+        ? sanitizeTeacherReflectionForPayload(value as TeacherPostSupervisionReflection)
+        : sanitizeSupervisionResultForPayload(value as SupervisorResultRecord);
+    const nextPayload: Record<string, unknown> = {
+      ...existingPayload,
+      ...(sanitized ? { [section]: sanitized } : {}),
+    };
+    await updateDoc(docRef, {
+      payload: nextPayload,
+      updatedAt: serverTimestamp(),
+    });
+    return docToCoachingRecord({
+      ...existingData,
+      payload: nextPayload,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+function getSlotChunkPrefix(safeApptId: string, slot: CoachingAttachmentSlot): string {
+  return slot === 'prep' ? `${safeApptId}_prep_c` : `${safeApptId}_${slot}_c`;
+}
+
+function doesChunkDocMatchSlot(
+  docId: string,
+  safeApptId: string,
+  slot: CoachingAttachmentSlot
+): boolean {
+  if (slot === 'prep') {
+    return (
+      docId.startsWith(`${safeApptId}_prep_c`) ||
+      new RegExp(`^${safeApptId}_c\\d+$`).test(docId)
+    );
+  }
+  return docId.startsWith(`${safeApptId}_${slot}_c`);
+}
+
 export async function saveAppointmentFileChunks(
   appointmentId: string,
   ownerUid: string,
   file: File,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  slot: CoachingAttachmentSlot = 'prep'
 ): Promise<number> {
   const safeApptId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const totalChunks = Math.max(1, Math.ceil(bytes.length / PORTFOLIO_CHUNK_RAW_BYTES));
+  const prefix = getSlotChunkPrefix(safeApptId, slot);
 
   for (let idx = 0; idx < totalChunks; idx += 3) {
     const batchIndices = [idx, idx + 1, idx + 2].filter((n) => n < totalChunks);
@@ -1437,7 +1680,7 @@ export async function saveAppointmentFileChunks(
         const start = chunkIndex * PORTFOLIO_CHUNK_RAW_BYTES;
         const end = Math.min(bytes.length, start + PORTFOLIO_CHUNK_RAW_BYTES);
         const chunkData = uint8ArrayToBase64(bytes.subarray(start, end));
-        const chunkId = `${safeApptId}_c${chunkIndex}`;
+        const chunkId = `${prefix}${chunkIndex}`;
         const path = `coachingAppointments/${safeApptId}/chunks/${chunkId}`;
         try {
           await setDoc(doc(db, 'coachingAppointments', safeApptId, 'chunks', chunkId), {
@@ -1462,17 +1705,19 @@ export async function saveAppointmentFileChunks(
 
 export async function loadAppointmentFileAsBlobUrl(
   appointmentId: string,
-  mimeType = 'application/octet-stream'
+  mimeType = 'application/octet-stream',
+  slot: CoachingAttachmentSlot = 'prep'
 ): Promise<string> {
   const safeApptId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `coachingAppointments/${safeApptId}/chunks`;
   try {
-    const q = query(collection(db, 'coachingAppointments', safeApptId, 'chunks'), limit(45));
+    const q = query(collection(db, 'coachingAppointments', safeApptId, 'chunks'), limit(140));
     const snap = await getDocs(q);
-    if (snap.empty) {
+    const matchedDocs = snap.docs.filter((d) => doesChunkDocMatchSlot(d.id, safeApptId, slot));
+    if (matchedDocs.length === 0) {
       throw new Error('ไม่พบข้อมูลไฟล์ในระบบ');
     }
-    const sorted = snap.docs
+    const sorted = matchedDocs
       .map((d) => d.data() as { chunkIndex: number; data: string })
       .sort((a, b) => a.chunkIndex - b.chunkIndex);
     const parts = sorted.map((c) => base64ToUint8Array(c.data));
@@ -1483,15 +1728,22 @@ export async function loadAppointmentFileAsBlobUrl(
   }
 }
 
-export async function deleteAppointmentFileChunks(appointmentId: string): Promise<void> {
+export async function deleteAppointmentFileChunks(
+  appointmentId: string,
+  slot?: CoachingAttachmentSlot
+): Promise<void> {
   const safeApptId = appointmentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `coachingAppointments/${safeApptId}/chunks`;
   try {
-    const q = query(collection(db, 'coachingAppointments', safeApptId, 'chunks'), limit(45));
+    const q = query(collection(db, 'coachingAppointments', safeApptId, 'chunks'), limit(140));
     const snap = await getDocs(q);
     if (snap.empty) return;
+    const docsToDelete = slot
+      ? snap.docs.filter((d) => doesChunkDocMatchSlot(d.id, safeApptId, slot))
+      : snap.docs;
+    if (docsToDelete.length === 0) return;
     await Promise.all(
-      snap.docs.map((d) =>
+      docsToDelete.map((d) =>
         deleteDoc(doc(db, 'coachingAppointments', safeApptId, 'chunks', d.id)).catch(
           () => undefined
         )
@@ -1510,6 +1762,694 @@ export async function deleteSharedCoachingAppointment(appointmentId: string): Pr
     if (!snap.exists()) return;
     await deleteAppointmentFileChunks(safeId).catch(() => undefined);
     await deleteDoc(doc(db, 'coachingAppointments', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+const VALID_PDCA_PHASES = new Set<string>(['P', 'D', 'C', 'A']);
+const VALID_WORK_STATUSES = new Set<string>(MILESTONE_WORK_STATUS_OPTIONS);
+const VALID_FOLLOW_UP_STATUSES = new Set<string>(SUPERVISOR_FOLLOW_UP_STATUS_OPTIONS);
+const VALID_ENTRY_TYPES = new Set<string>([
+  'activity',
+  'reflection',
+  'adjustment',
+  'supervisor_feedback',
+  'teacher_reply',
+]);
+const VALID_LINKED_SOURCE_TYPES = new Set<string>([
+  'supervision_result',
+  'teacher_reflection',
+  'supervisor_feedback',
+  'teaching_log',
+  'coaching_appointment',
+]);
+const VALID_EVIDENCE_KINDS = new Set<string>(['image', 'file', 'video', 'link']);
+
+function sanitizeHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 1000);
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString().slice(0, 1000);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function sanitizeMilestoneForFirestore(m: GrowthMilestone, idx: number): Record<string, unknown> {
+  const phase = typeof m.phase === 'string' && VALID_PDCA_PHASES.has(m.phase) ? m.phase : undefined;
+  const workStatus =
+    typeof m.workStatus === 'string' && VALID_WORK_STATUSES.has(m.workStatus)
+      ? m.workStatus
+      : m.completed
+        ? 'ดำเนินการแล้ว'
+        : 'ยังไม่เริ่ม';
+  const supervisorFollowUpStatus =
+    typeof m.supervisorFollowUpStatus === 'string' &&
+    VALID_FOLLOW_UP_STATUSES.has(m.supervisorFollowUpStatus)
+      ? m.supervisorFollowUpStatus
+      : 'ยังไม่ได้ให้ข้อเสนอแนะ';
+
+  const subActivities = (Array.isArray(m.subActivities) ? m.subActivities : [])
+    .slice(0, 30)
+    .map((sa, saIdx) =>
+      cleanMap({
+        id: String(sa.id || `sa-${idx + 1}-${saIdx + 1}`).slice(0, 80),
+        label: String(sa.label || '').trim().slice(0, 300),
+        completed: Boolean(sa.completed || sa.workStatus === 'ดำเนินการแล้ว'),
+        workStatus:
+          typeof sa.workStatus === 'string' && VALID_WORK_STATUSES.has(sa.workStatus)
+            ? sa.workStatus
+            : sa.completed
+              ? 'ดำเนินการแล้ว'
+              : 'ยังไม่เริ่ม',
+      })
+    )
+    .filter((sa) => String(sa.label || '').length > 0);
+
+  const progressEntries = (Array.isArray(m.progressEntries) ? m.progressEntries : [])
+    .slice(-80)
+    .map((entry, eIdx) =>
+      cleanMap({
+        id: String(entry.id || `pe-${idx + 1}-${eIdx + 1}`).slice(0, 80),
+        dateLabel: String(entry.dateLabel || 'วันนี้').slice(0, 60),
+        createdAtMs: typeof entry.createdAtMs === 'number' ? entry.createdAtMs : undefined,
+        authorUid: entry.authorUid ? String(entry.authorUid).slice(0, 128) : undefined,
+        authorName: String(entry.authorName || 'ผู้ใช้งาน').slice(0, 120),
+        authorRole:
+          entry.authorRole === 'supervisor' || entry.authorRole === 'admin'
+            ? entry.authorRole
+            : 'teacher',
+        entryType:
+          typeof entry.entryType === 'string' && VALID_ENTRY_TYPES.has(entry.entryType)
+            ? entry.entryType
+            : 'activity',
+        summary: String(entry.summary || '').trim().slice(0, 2000),
+        outcome: entry.outcome ? String(entry.outcome).trim().slice(0, 1500) : undefined,
+        issues: entry.issues ? String(entry.issues).trim().slice(0, 1500) : undefined,
+        replyToEntryId: entry.replyToEntryId ? String(entry.replyToEntryId).slice(0, 80) : undefined,
+      })
+    )
+    .filter((entry) => String(entry.summary || '').length > 0);
+
+  const linkedRecords = (Array.isArray(m.linkedRecords) ? m.linkedRecords : [])
+    .slice(0, 40)
+    .map((lr, lIdx) =>
+      cleanMap({
+        id: String(lr.id || `lr-${idx + 1}-${lIdx + 1}`).slice(0, 80),
+        sourceType:
+          typeof lr.sourceType === 'string' && VALID_LINKED_SOURCE_TYPES.has(lr.sourceType)
+            ? lr.sourceType
+            : 'coaching_appointment',
+        sourceId: String(lr.sourceId || '').slice(0, 128),
+        label: String(lr.label || 'ข้อมูลที่เชื่อมโยง').slice(0, 240),
+        sourceDateLabel: lr.sourceDateLabel ? String(lr.sourceDateLabel).slice(0, 60) : undefined,
+        linkedAt: String(lr.linkedAt || 'วันนี้').slice(0, 60),
+        linkedByUid: lr.linkedByUid ? String(lr.linkedByUid).slice(0, 128) : undefined,
+        linkedByName: lr.linkedByName ? String(lr.linkedByName).slice(0, 120) : undefined,
+      })
+    )
+    .filter((lr) => String(lr.sourceId || '').length > 0);
+
+  const evidences = (Array.isArray(m.evidences) ? m.evidences : [])
+    .slice(0, 25)
+    .map((ev, vIdx) => {
+      const safeDataUrl =
+        typeof ev.dataUrl === 'string' &&
+        ev.dataUrl.length <= 180000 &&
+        isSafePlcImageDataUrl(ev.dataUrl)
+          ? ev.dataUrl
+          : undefined;
+      return cleanMap({
+        id: String(ev.id || `ev-${idx + 1}-${vIdx + 1}`).slice(0, 80),
+        kind:
+          typeof ev.kind === 'string' && VALID_EVIDENCE_KINDS.has(ev.kind) ? ev.kind : 'link',
+        title: String(ev.title || ev.fileName || 'หลักฐานประกอบ').trim().slice(0, 240),
+        url: sanitizeHttpUrl(ev.url),
+        fileName: ev.fileName ? String(ev.fileName).slice(0, 200) : undefined,
+        mimeType: ev.mimeType ? String(ev.mimeType).slice(0, 120) : undefined,
+        sizeBytes:
+          typeof ev.sizeBytes === 'number' && Number.isFinite(ev.sizeBytes)
+            ? Math.max(0, Math.round(ev.sizeBytes))
+            : undefined,
+        chunkCount:
+          typeof ev.chunkCount === 'number' && Number.isFinite(ev.chunkCount)
+            ? Math.max(0, Math.round(ev.chunkCount))
+            : undefined,
+        chunkKey: ev.chunkKey
+          ? String(ev.chunkKey).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+          : undefined,
+        dataUrl: safeDataUrl,
+        addedAt: String(ev.addedAt || 'วันนี้').slice(0, 60),
+        addedByUid: ev.addedByUid ? String(ev.addedByUid).slice(0, 128) : undefined,
+        addedByName: ev.addedByName ? String(ev.addedByName).slice(0, 120) : undefined,
+      });
+    });
+
+  return cleanMap({
+    id: String(m.id || `m-${idx + 1}`).slice(0, 80),
+    label: String(m.label || '').slice(0, 300),
+    completed: workStatus === 'ดำเนินการแล้ว',
+    phase,
+    detail: typeof m.detail === 'string' && m.detail.trim() ? m.detail.trim().slice(0, 1500) : undefined,
+    workStatus,
+    supervisorFollowUpStatus,
+    subActivities: subActivities.length > 0 ? subActivities : undefined,
+    progressEntries: progressEntries.length > 0 ? progressEntries : undefined,
+    linkedRecords: linkedRecords.length > 0 ? linkedRecords : undefined,
+    evidences: evidences.length > 0 ? evidences : undefined,
+  });
+}
+
+function buildSharedGoalPayloadMap(goal: GrowthGoal): Record<string, unknown> {
+  const safeMilestones = (Array.isArray(goal.milestones) ? goal.milestones : [])
+    .slice(0, 30)
+    .map((m, idx) => sanitizeMilestoneForFirestore(m, idx))
+    .filter((m) => String(m.label || '').length > 0);
+  return cleanMap({
+    title: (goal.title || 'เป้าหมายพัฒนาตนเอง').slice(0, 300),
+    subject: (goal.subject || 'กลุ่มสาระการเรียนรู้').slice(0, 150),
+    description: (goal.description || '').slice(0, 2000),
+    subjectGroup: goal.subjectGroup ? goal.subjectGroup.slice(0, 100) : undefined,
+    milestones:
+      safeMilestones.length > 0
+        ? safeMilestones
+        : [
+            {
+              id: 'm-1',
+              label: 'ก้าวที่ 1 (P) การวางแผนและกำหนดแนวทางการพัฒนา',
+              phase: 'P',
+              completed: false,
+              workStatus: 'ยังไม่เริ่ม',
+              supervisorFollowUpStatus: 'ยังไม่ได้ให้ข้อเสนอแนะ',
+            },
+          ],
+    rejectionReason: goal.rejectionReason ? goal.rejectionReason.slice(0, 1000) : undefined,
+    updatedAt: (goal.updatedAt || 'วันนี้').slice(0, 60),
+  });
+}
+
+function parseMilestoneFromDoc(raw: unknown, idx: number): GrowthMilestone {
+  const item = (raw as Record<string, unknown>) || {};
+  const completed = Boolean(item.completed);
+  const workStatus: MilestoneWorkStatus =
+    typeof item.workStatus === 'string' && VALID_WORK_STATUSES.has(item.workStatus)
+      ? (item.workStatus as MilestoneWorkStatus)
+      : completed
+        ? 'ดำเนินการแล้ว'
+        : 'ยังไม่เริ่ม';
+  const supervisorFollowUpStatus: SupervisorFollowUpStatus =
+    typeof item.supervisorFollowUpStatus === 'string' &&
+    VALID_FOLLOW_UP_STATUSES.has(item.supervisorFollowUpStatus)
+      ? (item.supervisorFollowUpStatus as SupervisorFollowUpStatus)
+      : 'ยังไม่ได้ให้ข้อเสนอแนะ';
+  const phase: PdcaPhase | undefined =
+    typeof item.phase === 'string' && VALID_PDCA_PHASES.has(item.phase)
+      ? (item.phase as PdcaPhase)
+      : undefined;
+
+  const subActivities: GoalSubActivity[] = Array.isArray(item.subActivities)
+    ? item.subActivities.map((sa, saIdx) => {
+        const s = (sa as Record<string, unknown>) || {};
+        const saCompleted = Boolean(s.completed);
+        const saWorkStatus: MilestoneWorkStatus =
+          typeof s.workStatus === 'string' && VALID_WORK_STATUSES.has(s.workStatus)
+            ? (s.workStatus as MilestoneWorkStatus)
+            : saCompleted
+              ? 'ดำเนินการแล้ว'
+              : 'ยังไม่เริ่ม';
+        return {
+          id: String(s.id || `sa-${idx + 1}-${saIdx + 1}`),
+          label: String(s.label || ''),
+          completed: saWorkStatus === 'ดำเนินการแล้ว',
+          workStatus: saWorkStatus,
+        };
+      })
+    : [];
+
+  const progressEntries: GoalProgressEntry[] = Array.isArray(item.progressEntries)
+    ? item.progressEntries.map((pe, eIdx) => {
+        const e = (pe as Record<string, unknown>) || {};
+        return {
+          id: String(e.id || `pe-${idx + 1}-${eIdx + 1}`),
+          dateLabel: String(e.dateLabel || 'วันนี้'),
+          createdAtMs: typeof e.createdAtMs === 'number' ? e.createdAtMs : undefined,
+          authorUid: typeof e.authorUid === 'string' ? e.authorUid : undefined,
+          authorName: String(e.authorName || 'ผู้ใช้งาน'),
+          authorRole:
+            e.authorRole === 'supervisor' || e.authorRole === 'admin' ? e.authorRole : 'teacher',
+          entryType:
+            typeof e.entryType === 'string' && VALID_ENTRY_TYPES.has(e.entryType)
+              ? (e.entryType as GoalProgressEntryType)
+              : 'activity',
+          summary: String(e.summary || ''),
+          outcome: typeof e.outcome === 'string' && e.outcome ? e.outcome : undefined,
+          issues: typeof e.issues === 'string' && e.issues ? e.issues : undefined,
+          replyToEntryId:
+            typeof e.replyToEntryId === 'string' && e.replyToEntryId
+              ? e.replyToEntryId
+              : undefined,
+        };
+      })
+    : [];
+
+  const linkedRecords: GoalLinkedRecordRef[] = Array.isArray(item.linkedRecords)
+    ? item.linkedRecords
+        .map((lr, lIdx) => {
+          const r = (lr as Record<string, unknown>) || {};
+          return {
+            id: String(r.id || `lr-${idx + 1}-${lIdx + 1}`),
+            sourceType:
+              typeof r.sourceType === 'string' && VALID_LINKED_SOURCE_TYPES.has(r.sourceType)
+                ? (r.sourceType as GoalLinkedSourceType)
+                : 'coaching_appointment',
+            sourceId: String(r.sourceId || ''),
+            label: String(r.label || 'ข้อมูลที่เชื่อมโยง'),
+            sourceDateLabel:
+              typeof r.sourceDateLabel === 'string' && r.sourceDateLabel
+                ? r.sourceDateLabel
+                : undefined,
+            linkedAt: String(r.linkedAt || 'วันนี้'),
+            linkedByUid: typeof r.linkedByUid === 'string' ? r.linkedByUid : undefined,
+            linkedByName: typeof r.linkedByName === 'string' ? r.linkedByName : undefined,
+          };
+        })
+        .filter((r) => Boolean(r.sourceId))
+    : [];
+
+  const evidences: GoalEvidenceItem[] = Array.isArray(item.evidences)
+    ? item.evidences.map((ev, vIdx) => {
+        const v = (ev as Record<string, unknown>) || {};
+        return {
+          id: String(v.id || `ev-${idx + 1}-${vIdx + 1}`),
+          kind:
+            typeof v.kind === 'string' && VALID_EVIDENCE_KINDS.has(v.kind)
+              ? (v.kind as GoalEvidenceItem['kind'])
+              : 'link',
+          title: String(v.title || v.fileName || 'หลักฐานประกอบ'),
+          url: sanitizeHttpUrl(v.url),
+          fileName: typeof v.fileName === 'string' ? v.fileName : undefined,
+          mimeType: typeof v.mimeType === 'string' ? v.mimeType : undefined,
+          sizeBytes: typeof v.sizeBytes === 'number' ? v.sizeBytes : undefined,
+          chunkCount: typeof v.chunkCount === 'number' ? v.chunkCount : undefined,
+          chunkKey: typeof v.chunkKey === 'string' && v.chunkKey ? v.chunkKey : undefined,
+          dataUrl:
+            typeof v.dataUrl === 'string' && isSafePlcImageDataUrl(v.dataUrl)
+              ? v.dataUrl
+              : undefined,
+          addedAt: String(v.addedAt || 'วันนี้'),
+          addedByUid: typeof v.addedByUid === 'string' ? v.addedByUid : undefined,
+          addedByName: typeof v.addedByName === 'string' ? v.addedByName : undefined,
+        };
+      })
+    : [];
+
+  return {
+    id: String(item.id || `m-${idx + 1}`),
+    label: String(item.label || ''),
+    completed: workStatus === 'ดำเนินการแล้ว',
+    phase,
+    detail: typeof item.detail === 'string' && item.detail ? item.detail : undefined,
+    workStatus,
+    supervisorFollowUpStatus,
+    subActivities,
+    progressEntries,
+    linkedRecords,
+    evidences,
+  };
+}
+
+function docToSharedGoal(data: Record<string, unknown>): GrowthGoal {
+  const p = (data.payload as Record<string, unknown>) || {};
+  const rawConfirm = data.goalConfirmation;
+  const goalConfirmation: GrowthGoal['goalConfirmation'] =
+    rawConfirm === 'ยืนยันแล้ว'
+      ? 'ยืนยันแล้ว'
+      : rawConfirm === 'ปฏิเสธ'
+        ? 'ปฏิเสธ'
+        : 'รอ ศน. ยืนยัน';
+
+  const rawMilestones = Array.isArray(p.milestones) ? p.milestones : [];
+  const milestones = rawMilestones.map((m, idx) => parseMilestoneFromDoc(m, idx));
+
+  return {
+    id: String(data.id || ''),
+    createdByUid: typeof data.createdByUid === 'string' ? data.createdByUid : undefined,
+    supervisorUid: typeof data.supervisorUid === 'string' ? data.supervisorUid : undefined,
+    coCreatedWith: String(data.supervisorName || ''),
+    supervisorRole: data.supervisorRole === 'admin' ? 'admin' : 'supervisor',
+    teacherUid:
+      typeof data.teacherUid === 'string' && data.teacherUid ? data.teacherUid : undefined,
+    teacherName: typeof data.teacherName === 'string' ? data.teacherName : undefined,
+    schoolName: typeof data.schoolName === 'string' ? data.schoolName : undefined,
+    subjectGroup:
+      typeof p.subjectGroup === 'string' && p.subjectGroup ? p.subjectGroup : undefined,
+    title: String(p.title || ''),
+    subject: String(p.subject || ''),
+    description: String(p.description || ''),
+    milestones,
+    goalConfirmation,
+    confirmedByUid:
+      typeof data.confirmedByUid === 'string' && data.confirmedByUid
+        ? data.confirmedByUid
+        : undefined,
+    confirmedByName:
+      typeof data.confirmedByName === 'string' && data.confirmedByName
+        ? data.confirmedByName
+        : undefined,
+    rejectionReason:
+      typeof p.rejectionReason === 'string' && p.rejectionReason ? p.rejectionReason : undefined,
+    updatedAt: String(p.updatedAt || 'วันนี้'),
+  };
+}
+
+export function subscribeUserSharedGoals(
+  uid: string,
+  options: { isSupervisor?: boolean; isAdmin?: boolean },
+  onUpdate: (goals: GrowthGoal[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const createdMap = new Map<string, GrowthGoal>();
+  const assignedSupMap = new Map<string, GrowthGoal>();
+  const assignedTeacherMap = new Map<string, GrowthGoal>();
+  const adminMap = new Map<string, GrowthGoal>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, GrowthGoal>();
+    for (const [k, v] of adminMap) merged.set(k, v);
+    for (const [k, v] of assignedTeacherMap) merged.set(k, v);
+    for (const [k, v] of assignedSupMap) merged.set(k, v);
+    for (const [k, v] of createdMap) merged.set(k, v);
+    const list = Array.from(merged.values()).sort((a, b) => b.id.localeCompare(a.id));
+    onUpdate(list);
+  };
+
+  const unsubs: Array<() => void> = [];
+
+  if (options.isAdmin) {
+    const adminQ = query(collection(db, 'sharedGoals'), limit(100));
+    unsubs.push(
+      onSnapshot(
+        adminQ,
+        (snap) => {
+          adminMap.clear();
+          snap.docs.forEach((d) => {
+            const g = docToSharedGoal(d.data() as Record<string, unknown>);
+            if (g.id) adminMap.set(g.id, g);
+          });
+          emitMerged();
+        },
+        (err) => onError?.(err)
+      )
+    );
+  } else {
+    const createdQ = query(
+      collection(db, 'sharedGoals'),
+      where('createdByUid', '==', uid),
+      limit(100)
+    );
+    unsubs.push(
+      onSnapshot(
+        createdQ,
+        (snap) => {
+          createdMap.clear();
+          snap.docs.forEach((d) => {
+            const g = docToSharedGoal(d.data() as Record<string, unknown>);
+            if (g.id) createdMap.set(g.id, g);
+          });
+          emitMerged();
+        },
+        (err) => onError?.(err)
+      )
+    );
+
+    const assignedTeacherQ = query(
+      collection(db, 'sharedGoals'),
+      where('teacherUid', '==', uid),
+      limit(100)
+    );
+    unsubs.push(
+      onSnapshot(
+        assignedTeacherQ,
+        (snap) => {
+          assignedTeacherMap.clear();
+          snap.docs.forEach((d) => {
+            const g = docToSharedGoal(d.data() as Record<string, unknown>);
+            if (g.id) assignedTeacherMap.set(g.id, g);
+          });
+          emitMerged();
+        },
+        (err) => onError?.(err)
+      )
+    );
+
+    if (options.isSupervisor) {
+      const assignedSupQ = query(
+        collection(db, 'sharedGoals'),
+        where('supervisorUid', '==', uid),
+        limit(100)
+      );
+      unsubs.push(
+        onSnapshot(
+          assignedSupQ,
+          (snap) => {
+            assignedSupMap.clear();
+            snap.docs.forEach((d) => {
+              const g = docToSharedGoal(d.data() as Record<string, unknown>);
+              if (g.id) assignedSupMap.set(g.id, g);
+            });
+            emitMerged();
+          },
+          (err) => onError?.(err)
+        )
+      );
+    }
+  }
+
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
+}
+
+export async function saveSharedGoal(
+  goal: GrowthGoal,
+  createdByUid: string,
+  isCreate: boolean
+): Promise<void> {
+  const safeId = goal.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  if (!goal.supervisorUid) {
+    throw new Error('SUPERVISOR_SELECTION_REQUIRED');
+  }
+  const safeSupUid = goal.supervisorUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeTeacherUid = goal.teacherUid
+    ? goal.teacherUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128)
+    : '';
+  const path = `sharedGoals/${safeId}`;
+  const docRef = doc(db, 'sharedGoals', safeId);
+
+  const confirmation: GrowthGoal['goalConfirmation'] =
+    goal.goalConfirmation === 'ยืนยันแล้ว'
+      ? 'ยืนยันแล้ว'
+      : goal.goalConfirmation === 'ปฏิเสธ'
+        ? 'ปฏิเสธ'
+        : 'รอ ศน. ยืนยัน';
+
+  const hasRespondent = confirmation === 'ยืนยันแล้ว' || confirmation === 'ปฏิเสธ';
+
+  const fields = {
+    supervisorUid: safeSupUid,
+    supervisorName: (goal.coCreatedWith || 'ศึกษานิเทศก์').trim().slice(0, 120),
+    supervisorRole: goal.supervisorRole === 'admin' ? 'admin' : 'supervisor',
+    teacherUid: safeTeacherUid,
+    teacherName: (goal.teacherName || 'ครูผู้สอน').trim().slice(0, 120),
+    schoolName: (goal.schoolName || 'โรงเรียนในเครือข่าย').trim().slice(0, 150),
+    goalConfirmation: confirmation,
+    confirmedByUid: hasRespondent ? (goal.confirmedByUid || '').slice(0, 128) : '',
+    confirmedByName: hasRespondent ? (goal.confirmedByName || '').slice(0, 120) : '',
+    payload: buildSharedGoalPayloadMap(goal),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (isCreate) {
+      await setDoc(docRef, {
+        id: safeId,
+        createdByUid: (goal.createdByUid || createdByUid).slice(0, 128),
+        ...fields,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const existing = await getDoc(docRef);
+      if (existing.exists()) {
+        await updateDoc(docRef, fields);
+      } else {
+        await setDoc(docRef, {
+          id: safeId,
+          createdByUid: (goal.createdByUid || createdByUid).slice(0, 128),
+          ...fields,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateSharedGoalPayload(goal: GrowthGoal): Promise<void> {
+  const safeId = goal.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `sharedGoals/${safeId}`;
+  const docRef = doc(db, 'sharedGoals', safeId);
+  try {
+    await updateDoc(docRef, {
+      payload: buildSharedGoalPayloadMap(goal),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function mutateSharedGoalMilestones(
+  goalId: string,
+  updatedAtLabel: string,
+  updater: (currentMilestones: GrowthMilestone[]) => GrowthMilestone[]
+): Promise<GrowthGoal | null> {
+  const safeId = goalId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `sharedGoals/${safeId}`;
+  const docRef = doc(db, 'sharedGoals', safeId);
+  try {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) return null;
+    const latest = docToSharedGoal(snap.data() as Record<string, unknown>);
+    const nextMilestones = updater(latest.milestones);
+    const updated: GrowthGoal = {
+      ...latest,
+      milestones: nextMilestones,
+      updatedAt: updatedAtLabel,
+    };
+    await updateDoc(docRef, {
+      payload: buildSharedGoalPayloadMap(updated),
+      updatedAt: serverTimestamp(),
+    });
+    return updated;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    return null;
+  }
+}
+
+function getGoalEvidenceChunkPrefix(safeGoalId: string, safeChunkKey: string): string {
+  return `${safeGoalId.slice(0, 48)}_ev_${safeChunkKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)}_c`;
+}
+
+export async function saveSharedGoalEvidenceChunks(
+  goalId: string,
+  ownerUid: string,
+  chunkKey: string,
+  fileOrBlob: Blob,
+  onProgress?: (percent: number) => void
+): Promise<number> {
+  const safeGoalId = goalId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const prefix = getGoalEvidenceChunkPrefix(safeGoalId, chunkKey);
+  const buffer = await fileOrBlob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const totalChunks = Math.max(1, Math.ceil(bytes.length / PORTFOLIO_CHUNK_RAW_BYTES));
+
+  for (let idx = 0; idx < totalChunks; idx += 3) {
+    const batchIndices = [idx, idx + 1, idx + 2].filter((n) => n < totalChunks);
+    await Promise.all(
+      batchIndices.map(async (chunkIndex) => {
+        const start = chunkIndex * PORTFOLIO_CHUNK_RAW_BYTES;
+        const end = Math.min(bytes.length, start + PORTFOLIO_CHUNK_RAW_BYTES);
+        const chunkData = uint8ArrayToBase64(bytes.subarray(start, end));
+        const chunkId = `${prefix}${chunkIndex}`.slice(0, 128);
+        const path = `sharedGoals/${safeGoalId}/chunks/${chunkId}`;
+        try {
+          await setDoc(doc(db, 'sharedGoals', safeGoalId, 'chunks', chunkId), {
+            id: chunkId,
+            goalId: safeGoalId,
+            ownerUid,
+            chunkIndex,
+            data: chunkData,
+            createdAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, path);
+        }
+      })
+    );
+    const done = Math.min(totalChunks, idx + 3);
+    onProgress?.(Math.round((done / totalChunks) * 100));
+  }
+
+  return totalChunks;
+}
+
+export async function loadSharedGoalEvidenceBlobUrl(
+  goalId: string,
+  chunkKey: string,
+  mimeType = 'application/octet-stream'
+): Promise<string> {
+  const safeGoalId = goalId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const prefix = getGoalEvidenceChunkPrefix(safeGoalId, chunkKey);
+  const path = `sharedGoals/${safeGoalId}/chunks`;
+  try {
+    const q = query(collection(db, 'sharedGoals', safeGoalId, 'chunks'), limit(200));
+    const snap = await getDocs(q);
+    const matchedDocs = snap.docs.filter((d) => d.id.startsWith(prefix));
+    if (matchedDocs.length === 0) {
+      throw new Error('ไม่พบข้อมูลไฟล์หลักฐานในระบบ');
+    }
+    const sorted = matchedDocs
+      .map((d) => d.data() as { chunkIndex: number; data: string })
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    const parts = sorted.map((c) => base64ToUint8Array(c.data));
+    const blob = new Blob(parts, { type: mimeType });
+    return URL.createObjectURL(blob);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteSharedGoalEvidenceChunks(
+  goalId: string,
+  chunkKey?: string
+): Promise<void> {
+  const safeGoalId = goalId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `sharedGoals/${safeGoalId}/chunks`;
+  const prefix = chunkKey ? getGoalEvidenceChunkPrefix(safeGoalId, chunkKey) : undefined;
+  try {
+    const q = query(collection(db, 'sharedGoals', safeGoalId, 'chunks'), limit(200));
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const docsToDelete = prefix
+      ? snap.docs.filter((d) => d.id.startsWith(prefix))
+      : snap.docs;
+    if (docsToDelete.length === 0) return;
+    await Promise.all(
+      docsToDelete.map((d) =>
+        deleteDoc(doc(db, 'sharedGoals', safeGoalId, 'chunks', d.id)).catch(() => undefined)
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteSharedGoal(goalId: string): Promise<void> {
+  const safeId = goalId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `sharedGoals/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'sharedGoals', safeId));
+    if (!snap.exists()) return;
+    await deleteSharedGoalEvidenceChunks(safeId).catch(() => undefined);
+    await deleteDoc(doc(db, 'sharedGoals', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

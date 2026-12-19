@@ -19,58 +19,194 @@ import {
   Loader2,
   Pencil,
   Trash2,
+  RefreshCw,
+  UserCheck,
+  Lock,
+  Bell,
+  XCircle,
+  Link2,
+  ExternalLink,
+  CalendarClock,
 } from 'lucide-react';
 import {
   ScoachState,
   GrowthGoal,
   GrowthMilestone,
+  GoalEvidenceItem,
+  createDefaultPdcaMilestones,
+  getMilestoneWorkStatus,
   TeachingLog,
   PortfolioItem,
   CertificateItem,
+  SupervisorDirectoryEntry,
+  TeacherDirectoryEntry,
+  SUBJECT_GROUPS,
+  SUPERVISOR_ALL_SUBJECT_GROUP,
 } from '../types';
 import { processImageForPdpa } from '../utils/pdpaImage';
 import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
+import { GoalPdcaDossier } from './GoalPdcaDossier';
 
 /* =========================================================
    03. Teacher Growth Goals Screen
    ========================================================= */
 export const GrowthGoalsScreen: React.FC<{
   state: ScoachState;
+  currentUserName?: string;
+  currentUserUid?: string;
+  currentUserSubjectGroup?: string;
+  isAdminUser?: boolean;
+  supervisors?: SupervisorDirectoryEntry[];
+  loadingSupervisors?: boolean;
+  onRefreshSupervisors?: () => Promise<void> | void;
+  teachers?: TeacherDirectoryEntry[];
+  loadingTeachers?: boolean;
+  onRefreshTeachers?: () => Promise<void> | void;
   onToggleMilestone: (goalId: string, milestoneId: string) => void;
-  onAddGoal: (goal: Omit<GrowthGoal, 'id' | 'updatedAt'>) => void;
-  onUpdateGoal?: (goalId: string, updates: Partial<Omit<GrowthGoal, 'id'>>) => void;
-  onDeleteGoal?: (goalId: string) => void;
-}> = ({ state, onToggleMilestone, onAddGoal, onUpdateGoal, onDeleteGoal }) => {
+  onMutateGoalMilestones?: (
+    goalId: string,
+    updater: (currentMilestones: GrowthMilestone[]) => GrowthMilestone[],
+    logAction?: string
+  ) => Promise<GrowthGoal | null>;
+  onUploadGoalEvidence?: (
+    goalId: string,
+    milestoneId: string,
+    fileOrBlob: Blob,
+    meta: {
+      kind: 'image' | 'file';
+      title: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+    },
+    onProgress?: (percent: number) => void
+  ) => Promise<GoalEvidenceItem>;
+  onLoadGoalEvidenceBlobUrl?: (
+    goalId: string,
+    evidence: GoalEvidenceItem
+  ) => Promise<string>;
+  onRemoveGoalEvidence?: (
+    goalId: string,
+    milestoneId: string,
+    evidence: GoalEvidenceItem
+  ) => Promise<void>;
+  onAddGoal: (goal: Omit<GrowthGoal, 'id' | 'updatedAt'>) => Promise<void> | void;
+  onUpdateGoal?: (
+    goalId: string,
+    updates: Partial<Omit<GrowthGoal, 'id'>>,
+    logAction?: string
+  ) => Promise<void> | void;
+  onDeleteGoal?: (goalId: string) => Promise<void> | void;
+}> = ({
+  state,
+  currentUserName,
+  currentUserUid,
+  currentUserSubjectGroup,
+  isAdminUser = false,
+  supervisors = [],
+  loadingSupervisors = false,
+  onRefreshSupervisors,
+  teachers = [],
+  loadingTeachers = false,
+  onRefreshTeachers,
+  onToggleMilestone,
+  onMutateGoalMilestones,
+  onUploadGoalEvidence,
+  onLoadGoalEvidenceBlobUrl,
+  onRemoveGoalEvidence,
+  onAddGoal,
+  onUpdateGoal,
+  onDeleteGoal,
+}) => {
+  const isTeacherView = state.role === 'teacher';
+
   const [showForm, setShowForm] = useState(false);
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('วิทยาศาสตร์ ป.5');
   const [description, setDescription] = useState('');
-  const [coCreatedWith, setCoCreatedWith] = useState('ศน.ดร.ธนากร รักษ์พัฒนา (ร่วมคิด)');
-  const [milestonesDraft, setMilestonesDraft] = useState<GrowthMilestone[]>([
-    {
-      id: `m-init-1`,
-      label: 'ออกแบบกิจกรรมนำเข้าสู่บทเรียนที่กระตุ้นความสงสัย',
-      completed: false,
-    },
-    { id: `m-init-2`, label: 'ทดลองสอนและบันทึกสะท้อนคิดสั้นๆ 1 ครั้ง', completed: false },
-  ]);
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
+  const [supervisorUid, setSupervisorUid] = useState<string>(() => {
+    if (!isTeacherView && currentUserUid && supervisors.some((s) => s.uid === currentUserUid)) {
+      return currentUserUid;
+    }
+    return '';
+  });
+  const [teacherUid, setTeacherUid] = useState<string>(
+    isTeacherView ? currentUserUid || '' : ''
+  );
+  const [milestonesDraft, setMilestonesDraft] = useState<GrowthMilestone[]>(() =>
+    createDefaultPdcaMilestones()
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmDeleteGoal, setConfirmDeleteGoal] = useState<GrowthGoal | null>(null);
+  const [filterMode, setFilterMode] = useState<'all' | 'pending'>('all');
+  const [decliningGoalId, setDecliningGoalId] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState('');
+
+  useEffect(() => {
+    if (
+      !editingGoalId &&
+      !isTeacherView &&
+      !supervisorUid &&
+      currentUserUid &&
+      supervisors.some((s) => s.uid === currentUserUid)
+    ) {
+      setSupervisorUid(currentUserUid);
+    }
+  }, [currentUserUid, editingGoalId, isTeacherView, supervisorUid, supervisors]);
+
+  const activeTeacherSubject = isTeacherView
+    ? currentUserSubjectGroup
+    : teachers.find((t) => t.uid === teacherUid)?.subjectGroup || currentUserSubjectGroup;
+
+  const filteredSupervisors = React.useMemo(() => {
+    const matches = supervisors.filter((sup) => {
+      if (subjectFilter === 'all') return true;
+      return (
+        sup.subjectGroup === subjectFilter ||
+        sup.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP
+      );
+    });
+    return [...matches].sort((a, b) => {
+      const aExact =
+        activeTeacherSubject &&
+        (a.subjectGroup === activeTeacherSubject ||
+          a.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP)
+          ? 0
+          : 1;
+      const bExact =
+        activeTeacherSubject &&
+        (b.subjectGroup === activeTeacherSubject ||
+          b.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP)
+          ? 0
+          : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      return a.displayName.localeCompare(b.displayName, 'th');
+    });
+  }, [activeTeacherSubject, subjectFilter, supervisors]);
+
+  const canCurrentUserConfirm = (goal: GrowthGoal): boolean =>
+    Boolean(
+      goal.supervisorUid &&
+        (isAdminUser ||
+          (goal.supervisorUid === currentUserUid &&
+            supervisors.some((s) => s.uid === currentUserUid)))
+    );
 
   const resetGoalForm = () => {
     setEditingGoalId(null);
     setTitle('');
     setSubject('วิทยาศาสตร์ ป.5');
     setDescription('');
-    setCoCreatedWith('ศน.ดร.ธนากร รักษ์พัฒนา (ร่วมคิด)');
-    setMilestonesDraft([
-      {
-        id: `m-${Date.now()}-1`,
-        label: 'ออกแบบกิจกรรมนำเข้าสู่บทเรียนที่กระตุ้นความสงสัย',
-        completed: false,
-      },
-      { id: `m-${Date.now()}-2`, label: 'ทดลองสอนและบันทึกสะท้อนคิดสั้นๆ 1 ครั้ง', completed: false },
-    ]);
+    setSubjectFilter('all');
+    const defaultSup =
+      !isTeacherView && currentUserUid ? supervisors.find((s) => s.uid === currentUserUid) : undefined;
+    setSupervisorUid(defaultSup?.uid || '');
+    setTeacherUid(isTeacherView ? currentUserUid || '' : '');
+    setSubmitError(null);
+    setMilestonesDraft(createDefaultPdcaMilestones());
   };
 
   const handleStartEditGoal = (goal: GrowthGoal) => {
@@ -78,7 +214,14 @@ export const GrowthGoalsScreen: React.FC<{
     setTitle(goal.title);
     setSubject(goal.subject);
     setDescription(goal.description);
-    setCoCreatedWith(goal.coCreatedWith);
+    setSubjectFilter('all');
+    const matchedSup = supervisors.find((s) => s.uid === goal.supervisorUid);
+    setSupervisorUid(matchedSup?.uid || '');
+    const matchedTeacher = teachers.find((t) => t.uid === goal.teacherUid);
+    setTeacherUid(
+      matchedTeacher?.uid || goal.teacherUid || (isTeacherView ? currentUserUid || '' : '')
+    );
+    setSubmitError(null);
     setMilestonesDraft(
       goal.milestones.length > 0
         ? goal.milestones.map((m) => ({ ...m }))
@@ -88,9 +231,27 @@ export const GrowthGoalsScreen: React.FC<{
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || submitting) return;
+
+    const chosenSup = supervisors.find((s) => s.uid === supervisorUid);
+    if (!chosenSup) {
+      setSubmitError('กรุณาเลือกคู่คิด / ศึกษานิเทศก์ที่มีรายชื่อในระบบ S-COACH เท่านั้น');
+      return;
+    }
+
+    const chosenTeacher = !isTeacherView
+      ? teachers.find((t) => t.uid === teacherUid)
+      : undefined;
+    const editingGoal = editingGoalId
+      ? state.goals.find((g) => g.id === editingGoalId)
+      : undefined;
+    if (!isTeacherView && !chosenTeacher && !(editingGoal && editingGoal.teacherName)) {
+      setSubmitError('กรุณาเลือกครูผู้ร่วมพัฒนาที่มีรายชื่อในระบบ S-COACH เท่านั้น');
+      return;
+    }
+
     const cleanedMilestones = milestonesDraft
       .map((m, idx) => ({
         ...m,
@@ -99,25 +260,117 @@ export const GrowthGoalsScreen: React.FC<{
       }))
       .filter((m) => m.label.length > 0);
 
+    const effectiveTeacherUid = isTeacherView
+      ? currentUserUid
+      : chosenTeacher?.uid || editingGoal?.teacherUid;
+    const effectiveTeacherName = isTeacherView
+      ? currentUserName || 'ครูผู้สอน'
+      : chosenTeacher?.displayName || editingGoal?.teacherName || 'ครูผู้สอน';
+    const effectiveSchoolName = isTeacherView
+      ? state.schoolName
+      : chosenTeacher?.schoolName || editingGoal?.schoolName || state.schoolName;
+    const effectiveSubjectGroup =
+      (isTeacherView ? currentUserSubjectGroup : chosenTeacher?.subjectGroup) ||
+      chosenSup.subjectGroup ||
+      currentUserSubjectGroup ||
+      undefined;
+
+    const shouldResubmitPending = Boolean(
+      editingGoal &&
+        isTeacherView &&
+        (!editingGoal.supervisorUid || editingGoal.createdByUid === currentUserUid) &&
+        (editingGoal.goalConfirmation === 'ปฏิเสธ' ||
+          editingGoal.supervisorUid !== chosenSup.uid)
+    );
+
     const payload: Omit<GrowthGoal, 'id' | 'updatedAt'> = {
       title: title.trim(),
       subject: subject.trim() || 'กลุ่มสาระการเรียนรู้',
       description: description.trim() || 'พัฒนาการจัดการเรียนรู้ที่สอดคล้องกับผู้เรียน',
-      coCreatedWith: coCreatedWith.trim() || 'ศน.ดร.ธนากร รักษ์พัฒนา (ร่วมคิด)',
+      coCreatedWith: chosenSup.displayName,
+      supervisorUid: chosenSup.uid,
+      supervisorRole: chosenSup.role,
+      teacherUid: effectiveTeacherUid,
+      teacherName: effectiveTeacherName,
+      schoolName: effectiveSchoolName,
+      subjectGroup: effectiveSubjectGroup,
+      ...(shouldResubmitPending
+        ? { goalConfirmation: 'รอ ศน. ยืนยัน', rejectionReason: undefined }
+        : {}),
       milestones:
         cleanedMilestones.length > 0
           ? cleanedMilestones
           : [{ id: `m-${Date.now()}-1`, label: 'วางแผนและทดลองสอน', completed: false }],
     };
 
-    if (editingGoalId && onUpdateGoal) {
-      onUpdateGoal(editingGoalId, payload);
-    } else {
-      onAddGoal(payload);
+    setSubmitError(null);
+    setSubmitting(true);
+    try {
+      if (editingGoalId && onUpdateGoal) {
+        await onUpdateGoal(editingGoalId, payload);
+      } else {
+        await onAddGoal(payload);
+      }
+      resetGoalForm();
+      setShowForm(false);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'ไม่สามารถบันทึกเป้าหมายได้ กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setSubmitting(false);
     }
-    resetGoalForm();
-    setShowForm(false);
   };
+
+  const handleAcceptGoal = (goal: GrowthGoal) => {
+    if (!onUpdateGoal || !canCurrentUserConfirm(goal)) return;
+    onUpdateGoal(
+      goal.id,
+      { goalConfirmation: 'ยืนยันแล้ว', rejectionReason: undefined },
+      'ยืนยันเป้าหมายพัฒนาครู'
+    );
+    if (decliningGoalId === goal.id) {
+      setDecliningGoalId(null);
+      setDeclineReason('');
+    }
+  };
+
+  const handleSubmitDeclineGoal = (e: React.FormEvent, goal: GrowthGoal) => {
+    e.preventDefault();
+    if (!onUpdateGoal || !canCurrentUserConfirm(goal)) return;
+    onUpdateGoal(
+      goal.id,
+      {
+        goalConfirmation: 'ปฏิเสธ',
+        rejectionReason:
+          declineReason.trim() || 'กรุณาปรับรายละเอียดเป้าหมายหรือเลือกคู่คิดใหม่อีกครั้ง',
+      },
+      'ปฏิเสธเป้าหมายพัฒนาครู'
+    );
+    setDecliningGoalId(null);
+    setDeclineReason('');
+  };
+
+  const handleResetGoalPending = (goal: GrowthGoal) => {
+    if (!onUpdateGoal || !canCurrentUserConfirm(goal)) return;
+    onUpdateGoal(
+      goal.id,
+      { goalConfirmation: 'รอ ศน. ยืนยัน', rejectionReason: undefined },
+      'เปลี่ยนสถานะเป้าหมายเป็นรอ ศน. ยืนยัน'
+    );
+  };
+
+  const pendingIncomingGoals = state.goals.filter(
+    (g) =>
+      g.supervisorUid &&
+      (g.goalConfirmation || 'รอ ศน. ยืนยัน') === 'รอ ศน. ยืนยัน' &&
+      (isAdminUser || g.supervisorUid === currentUserUid)
+  );
+
+  const displayedGoals =
+    filterMode === 'pending' && (!isTeacherView || isAdminUser)
+      ? pendingIncomingGoals
+      : state.goals;
 
   return (
     <div className="space-y-5">
@@ -125,7 +378,7 @@ export const GrowthGoalsScreen: React.FC<{
         <div>
           <h1 className="text-xl font-bold text-slate-900">เป้าหมายพัฒนาครู (Co-Created Goals)</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            ครูและศึกษานิเทศก์ร่วมกันเลือกสิ่งที่อยากพัฒนา ไม่ใช่ตัวชี้วัดบังคับ
+            ครูและศึกษานิเทศก์ในระบบร่วมกันเลือกสิ่งที่อยากพัฒนา (เห็นได้เฉพาะผู้ตั้งเป้าหมายและ ศน./แอดมิน ที่เลือก)
           </p>
         </div>
         <button
@@ -146,6 +399,37 @@ export const GrowthGoalsScreen: React.FC<{
         </button>
       </div>
 
+      {(!isTeacherView || isAdminUser) && pendingIncomingGoals.length > 0 && (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-amber-950">
+                แจ้งเตือน: มีเป้าหมายพัฒนาครู {pendingIncomingGoals.length} รายการ รอคุณยืนยัน
+              </p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                เฉพาะศึกษานิเทศก์หรือแอดมินที่ครูระบุชื่อเท่านั้นที่สามารถยืนยันเป้าหมายนี้ได้
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilterMode(filterMode === 'pending' ? 'all' : 'pending')}
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              filterMode === 'pending'
+                ? 'bg-white border border-amber-300 text-amber-900 hover:bg-amber-100'
+                : 'bg-amber-600 text-white hover:bg-amber-700'
+            }`}
+          >
+            {filterMode === 'pending'
+              ? 'แสดงรายการทั้งหมด'
+              : `ดูเฉพาะรอยืนยัน (${pendingIncomingGoals.length})`}
+          </button>
+        </div>
+      )}
+
       {showForm && (
         <form
           onSubmit={handleSubmit}
@@ -154,7 +438,7 @@ export const GrowthGoalsScreen: React.FC<{
           <h2 className="text-base font-semibold text-slate-900">
             {editingGoalId ? 'แก้ไขเป้าหมายการพัฒนา' : 'ร่วมตั้งเป้าหมายการพัฒนาใหม่'}
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 ชื่อเป้าหมายที่อยากพัฒนา *
@@ -179,18 +463,136 @@ export const GrowthGoalsScreen: React.FC<{
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
             </div>
+          </div>
+
+          <div className={`grid grid-cols-1 ${!isTeacherView ? 'sm:grid-cols-2' : ''} gap-4`}>
+            {!isTeacherView && (
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-medium text-slate-700">
+                    ชื่อครูผู้ร่วมพัฒนา *
+                  </label>
+                  {onRefreshTeachers && (
+                    <button
+                      type="button"
+                      onClick={() => onRefreshTeachers()}
+                      disabled={loadingTeachers}
+                      className="text-[11px] font-medium text-sky-700 hover:underline inline-flex items-center gap-1 disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${loadingTeachers ? 'animate-spin' : ''}`}
+                      />
+                      รีเฟรชรายชื่อ
+                    </button>
+                  )}
+                </div>
+                <select
+                  required
+                  value={teacherUid}
+                  onChange={(e) => setTeacherUid(e.target.value)}
+                  disabled={loadingTeachers && teachers.length === 0}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm"
+                >
+                  <option value="">
+                    {loadingTeachers
+                      ? 'กำลังดึงรายชื่อครูในระบบ...'
+                      : teachers.length === 0
+                        ? 'ยังไม่มีรายชื่อครูในระบบ'
+                        : '-- เลือกครูผู้สอนในระบบ --'}
+                  </option>
+                  {teachers.map((t) => (
+                    <option key={t.uid} value={t.uid}>
+                      {t.displayName} · {t.subjectGroup || 'ยังไม่ระบุกลุ่มสาระฯ'} · {t.schoolName}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-sky-600 shrink-0" />
+                  เป้าหมายจะส่งตรงไปยังครูที่คุณเลือกในระบบ
+                </p>
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                คู่คิด / ผู้ร่วมกำหนดเป้าหมาย
-              </label>
-              <input
-                type="text"
-                value={coCreatedWith}
-                onChange={(e) => setCoCreatedWith(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  คู่คิด / ผู้ร่วมกำหนดเป้าหมาย (ศน. / แอดมินในระบบ) *
+                </label>
+                {onRefreshSupervisors && (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshSupervisors()}
+                    disabled={loadingSupervisors}
+                    className="text-[11px] font-medium text-sky-700 hover:underline inline-flex items-center gap-1 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${loadingSupervisors ? 'animate-spin' : ''}`}
+                    />
+                    รีเฟรชรายชื่อ
+                  </button>
+                )}
+              </div>
+              <select
+                aria-label="กรอง ศน. ตามกลุ่มสาระการเรียนรู้"
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                className="w-full min-h-[34px] px-2.5 mb-1.5 rounded-lg border border-sky-200 bg-sky-50/70 text-[11px] font-medium text-sky-900"
+              >
+                <option value="all">แสดง ศน. / แอดมินทั้งหมด ({supervisors.length} คน)</option>
+                {activeTeacherSubject && (
+                  <option value={activeTeacherSubject}>
+                    เฉพาะกลุ่มสาระฯ {activeTeacherSubject} (และนิเทศภาพรวม)
+                  </option>
+                )}
+                {SUBJECT_GROUPS.filter((sg) => sg !== activeTeacherSubject).map((sg) => (
+                  <option key={sg} value={sg}>
+                    กลุ่มสาระฯ {sg}
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={supervisorUid}
+                onChange={(e) => setSupervisorUid(e.target.value)}
+                disabled={loadingSupervisors && supervisors.length === 0}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+              >
+                <option value="">
+                  {loadingSupervisors
+                    ? 'กำลังดึงรายชื่อ ศน. / แอดมินในระบบ...'
+                    : filteredSupervisors.length === 0
+                      ? 'ไม่พบ ศน. / แอดมินในกลุ่มสาระที่เลือก'
+                      : '-- เลือก ศน. หรือแอดมินที่เป็นสมาชิก S-COACH --'}
+                </option>
+                {filteredSupervisors.map((sup) => {
+                  const isMatch = Boolean(
+                    activeTeacherSubject &&
+                      (sup.subjectGroup === activeTeacherSubject ||
+                        sup.subjectGroup === SUPERVISOR_ALL_SUBJECT_GROUP)
+                  );
+                  return (
+                    <option key={sup.uid} value={sup.uid}>
+                      {isMatch ? '★ ' : ''}
+                      {sup.displayName} ·{' '}
+                      {sup.subjectGroup ||
+                        (sup.role === 'admin' ? 'ผู้ดูแลระบบ / แอดมิน' : 'ยังไม่ระบุกลุ่มสาระฯ')}{' '}
+                      · {sup.schoolName}
+                    </option>
+                  );
+                })}
+              </select>
+              {!loadingSupervisors && supervisors.length === 0 && (
+                <p className="mt-1 text-[11px] text-amber-700">
+                  ยังไม่มีรายชื่อศึกษานิเทศก์หรือแอดมินในฐานข้อมูล กรุณาให้ ศน. เข้าสู่ระบบก่อน
+                </p>
+              )}
+              <p className="mt-1 text-[11px] text-slate-500 flex items-center gap-1">
+                <Lock className="w-3 h-3 text-emerald-600 shrink-0" />
+                ต้องเลือกจากสมาชิก ศน. หรือแอดมินในระบบ S-COACH เท่านั้นจึงจะยืนยันเป้าหมายได้
+              </p>
             </div>
           </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               รายละเอียดความตั้งใจ
@@ -257,9 +659,16 @@ export const GrowthGoalsScreen: React.FC<{
             </div>
           </div>
 
+          {submitError && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+              {submitError}
+            </p>
+          )}
+
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
+              disabled={submitting}
               onClick={() => {
                 resetGoalForm();
                 setShowForm(false);
@@ -270,41 +679,108 @@ export const GrowthGoalsScreen: React.FC<{
             </button>
             <button
               type="submit"
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
+              disabled={
+                submitting ||
+                !supervisorUid ||
+                (!isTeacherView && !teacherUid && !editingGoalId)
+              }
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center gap-1.5"
             >
-              {editingGoalId ? 'บันทึกการแก้ไขเป้าหมาย' : 'บันทึกเป้าหมาย'}
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {editingGoalId ? 'บันทึกการแก้ไขเป้าหมาย' : 'ส่งเป้าหมายร่วมพัฒนา'}
             </button>
           </div>
         </form>
       )}
 
       <div className="space-y-4">
-        {state.goals.length === 0 ? (
+        {displayedGoals.length === 0 ? (
           <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center space-y-2">
             <p className="text-sm font-semibold text-slate-800">
-              ยังไม่มีเป้าหมายการพัฒนาที่บันทึกไว้
+              {filterMode === 'pending'
+                ? 'ไม่มีเป้าหมายพัฒนาครูที่รอการยืนยันในขณะนี้'
+                : 'ยังไม่มีเป้าหมายการพัฒนาที่บันทึกไว้'}
             </p>
             <p className="text-xs text-slate-500">
-              กดปุ่ม “ตั้งเป้าหมายใหม่” ด้านบนเพื่อเริ่มต้นกำหนดเป้าหมายการสอนของคุณ
+              {filterMode === 'pending'
+                ? 'กด “แสดงรายการทั้งหมด” ด้านบนเพื่อดูเป้าหมายอื่น ๆ'
+                : 'กดปุ่ม “ตั้งเป้าหมายใหม่” ด้านบนเพื่อเลือกคู่คิด ศน. หรือแอดมินและเริ่มกำหนดเป้าหมาย'}
             </p>
           </div>
         ) : (
-          state.goals.map((goal) => {
-            const done = goal.milestones.filter((m) => m.completed).length;
+          displayedGoals.map((goal) => {
+            const done = goal.milestones.filter(
+              (m) => getMilestoneWorkStatus(m) === 'ดำเนินการแล้ว'
+            ).length;
             const pct = Math.round((done / Math.max(goal.milestones.length, 1)) * 100);
+            const hasLinkedSup = Boolean(goal.supervisorUid);
+            const confirmStatus = goal.goalConfirmation || 'รอ ศน. ยืนยัน';
+            const userCanConfirm = canCurrentUserConfirm(goal);
+            const isDeclining = decliningGoalId === goal.id;
+            const isIncomingToMe = Boolean(
+              currentUserUid &&
+                goal.supervisorUid === currentUserUid &&
+                goal.createdByUid !== currentUserUid
+            );
+            const isIncomingTeacherGoal = Boolean(
+              currentUserUid &&
+                goal.teacherUid === currentUserUid &&
+                goal.createdByUid !== currentUserUid
+            );
+
             return (
-              <div key={goal.id} className="rounded-2xl bg-white border border-slate-200 p-5">
+              <div key={goal.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div>
+                  <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span className="font-semibold text-sky-700">{goal.subject}</span>
+                      {goal.teacherName && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>ครู: {goal.teacherName}</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
-                      <span>คู่คิด: {goal.coCreatedWith}</span>
+                      <span className="inline-flex items-center gap-1 text-slate-700">
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        คู่คิด: {goal.coCreatedWith}
+                        {goal.supervisorRole === 'admin' ? ' (แอดมิน)' : ''}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>อัปเดต {goal.updatedAt}</span>
+                      {isIncomingToMe && (
+                        <span className="px-2 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-700 font-semibold text-[11px]">
+                          เป้าหมายที่ส่งถึงคุณ
+                        </span>
+                      )}
+                      {isIncomingTeacherGoal && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold text-[11px]">
+                          เป้าหมายร่วมจาก ศน.
+                        </span>
+                      )}
                     </div>
-                    <h2 className="mt-1 text-lg font-bold text-slate-900">{goal.title}</h2>
-                    <p className="mt-1 text-sm text-slate-600">{goal.description}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-bold text-slate-900">{goal.title}</h2>
+                      {hasLinkedSup ? (
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${
+                            confirmStatus === 'ยืนยันแล้ว'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : confirmStatus === 'ปฏิเสธ'
+                                ? 'bg-red-50 text-red-700 border-red-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {confirmStatus}
+                          {goal.confirmedByName ? ` · ${goal.confirmedByName}` : ''}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border bg-amber-50 text-amber-800 border-amber-200">
+                          ยังไม่เชื่อมกับสมาชิก ศน. ในระบบ (กดแก้ไขเพื่อเลือก)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-slate-600">{goal.description}</p>
                   </div>
                   <div className="shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-2">
                     <div className="text-left sm:text-right">
@@ -338,35 +814,154 @@ export const GrowthGoalsScreen: React.FC<{
                   </div>
                 </div>
 
-                <div className="mt-4 h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                {hasLinkedSup && confirmStatus === 'ปฏิเสธ' && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1">
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <XCircle className="w-4 h-4 text-red-600 shrink-0" />
+                      เป้าหมายนี้ยังไม่ถูกยืนยันโดย {goal.confirmedByName || goal.coCreatedWith}
+                    </p>
+                    {goal.rejectionReason && (
+                      <p className="text-red-700">ข้อเสนอแนะ: {goal.rejectionReason}</p>
+                    )}
+                    {!userCanConfirm && onUpdateGoal && (
+                      <p className="text-red-700">
+                        คุณสามารถกด “แก้ไข” เพื่อปรับเป้าหมายหรือเปลี่ยน ศน. คู่คิด แล้วส่งยืนยันใหม่อีกครั้งได้
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {hasLinkedSup && onUpdateGoal && (userCanConfirm || confirmStatus === 'รอ ศน. ยืนยัน') && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {userCanConfirm && (
+                      <>
+                        {confirmStatus !== 'ยืนยันแล้ว' && (
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptGoal(goal)}
+                            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            ยืนยันเป้าหมาย
+                          </button>
+                        )}
+                        {confirmStatus !== 'ปฏิเสธ' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecliningGoalId(goal.id);
+                              setDeclineReason(goal.rejectionReason || '');
+                            }}
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1.5"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            ปฏิเสธ
+                          </button>
+                        )}
+                        {confirmStatus !== 'รอ ศน. ยืนยัน' && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetGoalPending(goal)}
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700"
+                          >
+                            เปลี่ยนเป็นรอ ศน. ยืนยัน
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {!userCanConfirm && confirmStatus === 'รอ ศน. ยืนยัน' && (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                        <Lock className="w-3 h-3" />
+                        รอ {goal.coCreatedWith || 'ศน. / แอดมิน'} ยืนยันเป้าหมายนี้
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {isDeclining && userCanConfirm && (
+                  <form
+                    onSubmit={(e) => handleSubmitDeclineGoal(e, goal)}
+                    className="p-3.5 rounded-xl bg-red-50/70 border border-red-200 space-y-2.5"
+                  >
+                    <p className="text-xs font-bold text-red-900">
+                      ระบุเหตุผลหรือข้อเสนอแนะ (ส่งกลับไปยังครู {goal.teacherName || ''})
+                    </p>
+                    <textarea
+                      rows={2}
+                      value={declineReason}
+                      onChange={(e) => setDeclineReason(e.target.value)}
+                      placeholder="เช่น แนะนำให้ปรับขั้นตอนให้เฉพาะเจาะจงมากขึ้น..."
+                      className="w-full p-2.5 rounded-xl border border-red-200 bg-white text-xs sm:text-sm"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDecliningGoalId(null);
+                          setDeclineReason('');
+                        }}
+                        className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600"
+                      >
+                        ยกเลิก
+                      </button>
+                      <button
+                        type="submit"
+                        className="min-h-[36px] px-4 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 inline-flex items-center gap-1.5"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        ยืนยันปฏิเสธ
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
 
-                <div className="mt-4 divide-y divide-slate-100">
-                  {goal.milestones.map((m) => (
-                    <button
-                      key={m.id}
-                      onClick={() => onToggleMilestone(goal.id, m.id)}
-                      className="w-full min-h-[48px] py-2.5 flex items-center gap-3 text-left hover:bg-slate-50 rounded-xl px-2 transition-colors"
-                    >
-                      {m.completed ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <Circle className="w-5 h-5 text-slate-300 shrink-0" />
-                      )}
-                      <span
-                        className={`text-sm ${
-                          m.completed ? 'text-slate-500 line-through' : 'text-slate-800 font-medium'
-                        }`}
+                {onMutateGoalMilestones &&
+                onUploadGoalEvidence &&
+                onLoadGoalEvidenceBlobUrl &&
+                onRemoveGoalEvidence ? (
+                  <GoalPdcaDossier
+                    goal={goal}
+                    state={state}
+                    currentUserUid={currentUserUid}
+                    currentUserName={currentUserName}
+                    isAdminUser={isAdminUser}
+                    isAssignedSupervisor={userCanConfirm}
+                    onMutateMilestones={onMutateGoalMilestones}
+                    onUploadEvidence={onUploadGoalEvidence}
+                    onLoadEvidenceBlobUrl={onLoadGoalEvidenceBlobUrl}
+                    onRemoveEvidence={onRemoveGoalEvidence}
+                  />
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {goal.milestones.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => onToggleMilestone(goal.id, m.id)}
+                        className="w-full min-h-[48px] py-2.5 flex items-center gap-3 text-left hover:bg-slate-50 rounded-xl px-2 transition-colors"
                       >
-                        {m.label}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                        {m.completed ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                        ) : (
+                          <Circle className="w-5 h-5 text-slate-300 shrink-0" />
+                        )}
+                        <span
+                          className={`text-sm ${
+                            m.completed ? 'text-slate-500 line-through' : 'text-slate-800 font-medium'
+                          }`}
+                        >
+                          {m.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })
@@ -434,7 +1029,15 @@ export const TeachingLogScreen: React.FC<{
   onUpdateLog?: (logId: string, updates: Partial<Omit<TeachingLog, 'id'>>) => void;
   onDeleteLog?: (logId: string) => void;
   onReflectWithAi: (log: TeachingLog) => void;
-}> = ({ state, onAddLog, onUpdateLog, onDeleteLog, onReflectWithAi }) => {
+  onOpenCoachingRecords?: () => void;
+}> = ({
+  state,
+  onAddLog,
+  onUpdateLog,
+  onDeleteLog,
+  onReflectWithAi,
+  onOpenCoachingRecords,
+}) => {
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [logDate, setLogDate] = useState('');
   const [subject, setSubject] = useState('วิทยาศาสตร์ ป.5');
@@ -445,8 +1048,50 @@ export const TeachingLogScreen: React.FC<{
   const [whatWorked, setWhatWorked] = useState('');
   const [nextAdjustment, setNextAdjustment] = useState('');
   const [evidenceTitle, setEvidenceTitle] = useState('');
+  const [linkedCoachingId, setLinkedCoachingId] = useState<string>('');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'teaching_log' | 'coaching_reflection'>('all');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [confirmDeleteLog, setConfirmDeleteLog] = useState<TeachingLog | null>(null);
+
+  const coachingReflections = React.useMemo(
+    () => state.coachingRecords.filter((rec) => Boolean(rec.teacherReflection)),
+    [state.coachingRecords]
+  );
+
+  const selectedLinkedCoaching = React.useMemo(
+    () => coachingReflections.find((rec) => rec.id === linkedCoachingId),
+    [coachingReflections, linkedCoachingId]
+  );
+
+  const applyCoachingReflectionToForm = (recId: string) => {
+    setLinkedCoachingId(recId);
+    const rec = coachingReflections.find((r) => r.id === recId);
+    if (!rec?.teacherReflection) return;
+    const ref = rec.teacherReflection;
+    if (rec.subjectGroup) setSubject(rec.subjectGroup);
+    setTopic(rec.topic || '');
+    const workedParts = [
+      ref.receivedFromSupervision ? `สิ่งที่ได้รับจากการนิเทศ: ${ref.receivedFromSupervision}` : '',
+      ref.learnedFromCoaching ? `สิ่งที่เรียนรู้จากการ Coaching: ${ref.learnedFromCoaching}` : '',
+    ].filter(Boolean);
+    setWhatWorked(workedParts.join('\n'));
+    const nextParts = [
+      ref.plannedImprovements ? `สิ่งที่จะนำไปปรับปรุง: ${ref.plannedImprovements}` : '',
+      ref.learningDevelopmentApproach ? `แนวทางพัฒนาการสอน: ${ref.learningDevelopmentApproach}` : '',
+    ].filter(Boolean);
+    setNextAdjustment(nextParts.join('\n'));
+    const evidenceParts = [
+      ref.evidenceFileName || '',
+      ref.evidenceNote || '',
+      ref.evidenceLink || '',
+    ].filter(Boolean);
+    if (evidenceParts.length > 0) {
+      setEvidenceTitle(evidenceParts.join(' · '));
+    }
+    setSavedNotice(`ดึงข้อมูลจากสะท้อนคิดหลังนิเทศ “${rec.topic}” แล้ว`);
+    setTimeout(() => setSavedNotice(null), 3000);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const resetLogForm = () => {
     setEditingLogId(null);
@@ -459,6 +1104,7 @@ export const TeachingLogScreen: React.FC<{
     setWhatWorked('');
     setNextAdjustment('');
     setEvidenceTitle('');
+    setLinkedCoachingId('');
   };
 
   const handleStartEditLog = (log: TeachingLog) => {
@@ -472,12 +1118,31 @@ export const TeachingLogScreen: React.FC<{
     setWhatWorked(log.whatWorked);
     setNextAdjustment(log.nextAdjustment);
     setEvidenceTitle(log.evidenceTitle || '');
+    setLinkedCoachingId(log.linkedCoachingRecordId || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim() || !whatWorked.trim()) return;
+    const linkedMeta = selectedLinkedCoaching
+      ? {
+          linkedCoachingRecordId: selectedLinkedCoaching.id,
+          linkedCoachingTopic: selectedLinkedCoaching.topic,
+          linkedCoachingDate: selectedLinkedCoaching.date,
+          linkedSupervisorName: selectedLinkedCoaching.supervisorName,
+          linkedFormat: selectedLinkedCoaching.format,
+        }
+      : linkedCoachingId
+        ? { linkedCoachingRecordId: linkedCoachingId }
+        : {
+            linkedCoachingRecordId: undefined,
+            linkedCoachingTopic: undefined,
+            linkedCoachingDate: undefined,
+            linkedSupervisorName: undefined,
+            linkedFormat: undefined,
+          };
+
     if (editingLogId && onUpdateLog) {
       onUpdateLog(editingLogId, {
         date: logDate.trim() || undefined,
@@ -489,6 +1154,7 @@ export const TeachingLogScreen: React.FC<{
         whatWorked: whatWorked.trim(),
         nextAdjustment: nextAdjustment.trim() || 'คงรูปแบบกิจกรรมนี้และเพิ่มคำถามท้าทายความคิด',
         evidenceTitle: evidenceTitle.trim() || undefined,
+        ...linkedMeta,
       });
       resetLogForm();
       setSavedNotice('แก้ไขบันทึกการสอนเรียบร้อยแล้ว');
@@ -505,6 +1171,7 @@ export const TeachingLogScreen: React.FC<{
       whatWorked: whatWorked.trim(),
       nextAdjustment: nextAdjustment.trim() || 'คงรูปแบบกิจกรรมนี้และเพิ่มคำถามท้าทายความคิด',
       evidenceTitle: evidenceTitle.trim() || undefined,
+      ...linkedMeta,
     });
     resetLogForm();
     setSavedNotice('บันทึกสำเร็จและอัปเดต Growth Passport แล้ว');
@@ -539,6 +1206,51 @@ export const TeachingLogScreen: React.FC<{
             <span className="text-xs font-semibold text-emerald-700">{savedNotice}</span>
           )}
         </div>
+
+        {coachingReflections.length > 0 && (
+          <div className="rounded-xl bg-teal-50/70 border border-teal-200 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-teal-900 inline-flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                ดึงและเชื่อมโยงข้อมูลจาก “สะท้อนคิดหลังรับการนิเทศ” (Coaching Record)
+              </label>
+              {linkedCoachingId && (
+                <button
+                  type="button"
+                  onClick={() => setLinkedCoachingId('')}
+                  className="text-[11px] font-medium text-teal-700 hover:underline"
+                >
+                  ล้างการเชื่อมโยง
+                </button>
+              )}
+            </div>
+            <select
+              aria-label="เลือกบันทึกสะท้อนคิดหลังรับการนิเทศ"
+              value={linkedCoachingId}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) {
+                  setLinkedCoachingId('');
+                  return;
+                }
+                applyCoachingReflectionToForm(val);
+              }}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-teal-200 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="">-- เลือกสะท้อนคิดหลังรับการนิเทศเพื่อกรอกอัตโนมัติ (ไม่บังคับ) --</option>
+              {coachingReflections.map((rec) => (
+                <option key={rec.id} value={rec.id}>
+                  {rec.topic} · ศน. {rec.supervisorName} · {rec.teacherReflection?.updatedAt || rec.date}
+                </option>
+              ))}
+            </select>
+            {selectedLinkedCoaching && (
+              <p className="text-[11px] text-teal-800">
+                เชื่อมโยงกับ: <span className="font-semibold">{selectedLinkedCoaching.topic}</span> ({selectedLinkedCoaching.format} · ศน. {selectedLinkedCoaching.supervisorName} · วันที่ {selectedLinkedCoaching.date})
+              </p>
+            )}
+          </div>
+        )}
 
         <div className={`grid grid-cols-1 ${editingLogId ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3`}>
           {editingLogId && (
@@ -679,77 +1391,293 @@ export const TeachingLogScreen: React.FC<{
       </form>
 
       <section className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">
-          ประวัติการจัดการเรียนรู้ ({state.teachingLogs.length} รายการ)
-        </h2>
-        {state.teachingLogs.length === 0 ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-slate-900">
+            ประวัติการจัดการเรียนรู้ ({state.teachingLogs.length + coachingReflections.length} รายการ)
+          </h2>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              {
+                id: 'all' as const,
+                label: `ทั้งหมด (${state.teachingLogs.length + coachingReflections.length})`,
+              },
+              {
+                id: 'teaching_log' as const,
+                label: `บันทึกการสอน (${state.teachingLogs.length})`,
+              },
+              {
+                id: 'coaching_reflection' as const,
+                label: `สะท้อนคิดหลังนิเทศ (${coachingReflections.length})`,
+              },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setHistoryFilter(tab.id)}
+                className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold border transition-colors ${
+                  historyFilter === tab.id
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {state.teachingLogs.length === 0 && coachingReflections.length === 0 ? (
           <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-xs text-slate-500">
-            ยังไม่มีประวัติการสอนที่บันทึกไว้ — กรอกแบบฟอร์มด้านบนเพื่อบันทึกคาบสอนแรกของคุณ
+            ยังไม่มีประวัติการสอนที่บันทึกไว้ — กรอกแบบฟอร์มด้านบนหรือบันทึกสะท้อนคิดหลังรับการนิเทศในหน้า Coaching Record
           </div>
         ) : (
-          state.teachingLogs.map((log) => (
-            <div key={log.id} className="rounded-2xl bg-white border border-slate-200 p-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span>{log.date}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-sky-700">{log.subject}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{log.grade}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{log.method}</span>
-                  </div>
-                  <h3 className="mt-1 text-base font-bold text-slate-900">{log.topic}</h3>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
-                  <button
-                    type="button"
-                    onClick={() => onReflectWithAi(log)}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 text-xs font-semibold hover:bg-sky-100 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          <div className="space-y-3">
+            {/* Live-linked Post-Supervision Reflections from Coaching Record */}
+            {(historyFilter === 'all' || historyFilter === 'coaching_reflection') &&
+              coachingReflections.map((rec) => {
+                const ref = rec.teacherReflection!;
+                const asAiLog: TeachingLog = {
+                  id: `ref_link_${rec.id}`,
+                  date: ref.updatedAt || rec.date,
+                  subject: rec.subjectGroup || 'การจัดการเรียนรู้',
+                  grade: rec.schoolName || '-',
+                  topic: rec.topic,
+                  method: rec.format,
+                  engagementNote: ref.receivedFromSupervision,
+                  whatWorked: [ref.receivedFromSupervision, ref.learnedFromCoaching]
+                    .filter(Boolean)
+                    .join('\n'),
+                  nextAdjustment: [ref.plannedImprovements, ref.learningDevelopmentApproach]
+                    .filter(Boolean)
+                    .join('\n'),
+                  evidenceTitle: ref.evidenceFileName || ref.evidenceNote || ref.evidenceLink,
+                };
+                return (
+                  <div
+                    key={`linked_ref_${rec.id}`}
+                    className="rounded-2xl bg-white border border-teal-200 p-5 space-y-3"
                   >
-                    <Bot className="w-4 h-4" />
-                    ให้ AI Coach ช่วยต่อยอด
-                  </button>
-                  {onUpdateLog && (
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditLog(log)}
-                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-700 inline-flex items-center gap-1"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      แก้ไข
-                    </button>
-                  )}
-                  {onDeleteLog && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteLog(log)}
-                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      ลบ
-                    </button>
-                  )}
-                </div>
+                    <div className="rounded-xl bg-teal-50/80 border border-teal-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-900">
+                      <span className="inline-flex items-center gap-1.5 font-semibold">
+                        <CalendarClock className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                        ที่มา: บันทึกการนิเทศและ Coaching (สะท้อนคิดหลังรับการนิเทศ)
+                      </span>
+                      <span className="text-[11px] text-teal-800">
+                        ศน. {rec.supervisorName} · {rec.format} · วันที่นิเทศ {rec.date}
+                        {rec.schoolName ? ` · ${rec.schoolName}` : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <span>สะท้อนคิดเมื่อ {ref.updatedAt || rec.date}</span>
+                          {rec.subjectGroup && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold text-teal-700">{rec.subjectGroup}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>โดย {ref.submittedByName || rec.teacherName}</span>
+                        </div>
+                        <h3 className="mt-1 text-base font-bold text-slate-900">{rec.topic}</h3>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 self-start">
+                        <button
+                          type="button"
+                          onClick={() => applyCoachingReflectionToForm(rec.id)}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold hover:bg-teal-100 inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          นำไปกรอกฟอร์มด้านบน
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onReflectWithAi(asAiLog)}
+                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 text-xs font-semibold hover:bg-sky-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Bot className="w-4 h-4" />
+                          ให้ AI Coach ช่วยต่อยอด
+                        </button>
+                        {onOpenCoachingRecords && (
+                          <button
+                            type="button"
+                            onClick={onOpenCoachingRecords}
+                            className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            เปิดต้นทาง
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-sm">
+                      <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                        <p className="text-xs font-semibold text-emerald-800">
+                          สิ่งที่ได้รับจากการนิเทศครั้งนี้
+                        </p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">
+                          {ref.receivedFromSupervision}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-sky-50/60 border border-sky-100">
+                        <p className="text-xs font-semibold text-sky-800">
+                          สิ่งที่ได้เรียนรู้จากการ Coaching
+                        </p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">
+                          {ref.learnedFromCoaching}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <p className="text-xs font-semibold text-slate-700">
+                          สิ่งที่ตนเองจะนำไปปรับปรุง
+                        </p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">
+                          {ref.plannedImprovements}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <p className="text-xs font-semibold text-slate-700">
+                          แนวทางการพัฒนาการจัดการเรียนรู้
+                        </p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">
+                          {ref.learningDevelopmentApproach}
+                        </p>
+                      </div>
+                    </div>
+
+                    {ref.supportNeededFromSupervisor && (
+                      <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-100 text-xs sm:text-sm">
+                        <p className="text-xs font-semibold text-amber-800">
+                          สิ่งที่ต้องการให้ศึกษานิเทศก์ช่วยเหลือเพิ่มเติม
+                        </p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">
+                          {ref.supportNeededFromSupervisor}
+                        </p>
+                      </div>
+                    )}
+
+                    {(ref.evidenceNote || ref.evidenceFileName || ref.evidenceLink) && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span className="font-semibold text-slate-700">หลักฐานการนำไปใช้:</span>
+                        {ref.evidenceFileName && <span>{ref.evidenceFileName}</span>}
+                        {ref.evidenceNote && <span>{ref.evidenceNote}</span>}
+                        {ref.evidenceLink && /^https?:\/\//i.test(ref.evidenceLink) && (
+                          <a
+                            href={ref.evidenceLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-sky-700 hover:underline inline-flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            เปิดลิงก์หลักฐาน
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+            {/* Saved Teaching Logs */}
+            {(historyFilter === 'all' || historyFilter === 'teaching_log') &&
+              state.teachingLogs.map((log) => {
+                const liveSource = log.linkedCoachingRecordId
+                  ? state.coachingRecords.find((r) => r.id === log.linkedCoachingRecordId)
+                  : undefined;
+                return (
+                  <div key={log.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-2.5">
+                    {(log.linkedCoachingRecordId || liveSource) && (
+                      <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-sky-900">
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Link2 className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                          เชื่อมโยงจากสะท้อนคิดหลังรับการนิเทศ:{' '}
+                          {liveSource?.topic || log.linkedCoachingTopic || 'บันทึก Coaching'}
+                        </span>
+                        <span className="text-sky-800">
+                          ศน. {liveSource?.supervisorName || log.linkedSupervisorName || '-'} ·{' '}
+                          {liveSource?.format || log.linkedFormat || ''} ·{' '}
+                          {liveSource?.date || log.linkedCoachingDate || ''}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <span>{log.date}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-sky-700">{log.subject}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{log.grade}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{log.method}</span>
+                        </div>
+                        <h3 className="mt-1 text-base font-bold text-slate-900">{log.topic}</h3>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => onReflectWithAi(log)}
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 text-xs font-semibold hover:bg-sky-100 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Bot className="w-4 h-4" />
+                          ให้ AI Coach ช่วยต่อยอด
+                        </button>
+                        {onUpdateLog && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditLog(log)}
+                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-700 inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            แก้ไข
+                          </button>
+                        )}
+                        {onDeleteLog && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteLog(log)}
+                            className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            ลบ
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                      <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100">
+                        <p className="text-xs font-semibold text-emerald-800">จุดเด่นที่เกิดขึ้น</p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">{log.whatWorked}</p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <p className="text-xs font-semibold text-slate-700">แนวทางปรับครั้งถัดไป</p>
+                        <p className="mt-1 text-slate-700 whitespace-pre-wrap">{log.nextAdjustment}</p>
+                      </div>
+                    </div>
+                    {log.evidenceTitle && (
+                      <p className="text-xs text-slate-500">
+                        หลักฐานที่แนบ: <span className="font-medium text-slate-700">{log.evidenceTitle}</span>
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+
+            {historyFilter === 'teaching_log' && state.teachingLogs.length === 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center text-xs text-slate-500">
+                ยังไม่มีบันทึกคาบสอนในหมวดนี้
               </div>
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100">
-                  <p className="text-xs font-semibold text-emerald-800">จุดเด่นที่เกิดขึ้น</p>
-                  <p className="mt-1 text-slate-700">{log.whatWorked}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <p className="text-xs font-semibold text-slate-700">แนวทางปรับครั้งถัดไป</p>
-                  <p className="mt-1 text-slate-700">{log.nextAdjustment}</p>
-                </div>
+            )}
+            {historyFilter === 'coaching_reflection' && coachingReflections.length === 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center text-xs text-slate-500">
+                ยังไม่มีบันทึกสะท้อนคิดหลังรับการนิเทศจากหน้า Coaching Record
               </div>
-              {log.evidenceTitle && (
-                <p className="mt-2.5 text-xs text-slate-500">
-                  หลักฐานที่แนบ: <span className="font-medium text-slate-700">{log.evidenceTitle}</span>
-                </p>
-              )}
-            </div>
-          ))
+            )}
+          </div>
         )}
       </section>
 

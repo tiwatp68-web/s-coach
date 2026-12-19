@@ -415,7 +415,7 @@
         },
         "payload": {
           "type": "object",
-          "description": "Structured map of coaching details (date, format, topic, links, prep notes, agreements, attachment metadata, follow-up)"
+          "description": "Structured map of coaching details (date, format, topic, links, prep notes, agreements, attachment metadata, follow-up, teacherReflection, supervisionResult)"
         },
         "createdAt": {
           "type": "string",
@@ -480,6 +480,131 @@
         }
       },
       "required": ["id", "appointmentId", "ownerUid", "chunkIndex", "data", "createdAt"]
+    },
+    "SharedGoal": {
+      "title": "SharedGoal",
+      "description": "Co-created teacher growth goal routed privately between the creator, assigned teacher, and assigned registered supervisor or admin who can confirm it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "supervisorRole": {
+          "type": "string",
+          "enum": ["supervisor", "admin"]
+        },
+        "teacherUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "schoolName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "goalConfirmation": {
+          "type": "string",
+          "enum": ["รอ ศน. ยืนยัน", "ยืนยันแล้ว", "ปฏิเสธ"]
+        },
+        "confirmedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "confirmedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured map containing goal title, description, subject, subjectGroup, milestones, rejectionReason, and display updatedAt"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "createdByUid",
+        "supervisorUid",
+        "supervisorName",
+        "supervisorRole",
+        "teacherName",
+        "schoolName",
+        "goalConfirmation",
+        "confirmedByUid",
+        "confirmedByName",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedGoalChunk": {
+      "title": "SharedGoalChunk",
+      "description": "Immutable base64-encoded binary slice for shared growth goal milestone evidence attachments (images, PDFs, documents).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "goalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 960000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "goalId", "ownerUid", "chunkIndex", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -526,6 +651,14 @@
     "/coachingAppointments/{appointmentId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/CoachingAppointmentChunk" },
       "description": "Shared binary attachment chunks accessible by the appointment creator, assigned teacher, assigned supervisor, and admins."
+    },
+    "/sharedGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SharedGoal" },
+      "description": "Co-created growth goals shared strictly between creator, assigned teacher, assigned registered supervisor, and admins."
+    },
+    "/sharedGoals/{goalId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/SharedGoalChunk" },
+      "description": "Shared binary evidence attachment chunks accessible by the goal creator, assigned teacher, assigned supervisor, and admins."
     }
   }
 }

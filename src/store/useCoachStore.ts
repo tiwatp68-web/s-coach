@@ -6,6 +6,9 @@ import {
   TeachingLog,
   SupervisionPlan,
   CoachingRecord,
+  GoalEvidenceItem,
+  GrowthMilestone,
+  MilestoneWorkStatus,
   PlcPost,
   PortfolioItem,
   CertificateItem,
@@ -14,6 +17,9 @@ import {
   TeacherSummaryForSupervisor,
   SupervisorDirectoryEntry,
   TeacherDirectoryEntry,
+  TeacherPostSupervisionReflection,
+  SupervisorResultRecord,
+  CoachingAttachmentSlot,
 } from '../types';
 import {
   SHARED_PLC_POSTS,
@@ -39,10 +45,18 @@ import {
   listRegisteredTeachers,
   subscribeUserCoachingAppointments,
   saveSharedCoachingAppointment,
+  saveSharedCoachingPayloadSection,
   saveAppointmentFileChunks,
   loadAppointmentFileAsBlobUrl,
   deleteAppointmentFileChunks,
   deleteSharedCoachingAppointment,
+  subscribeUserSharedGoals,
+  saveSharedGoal,
+  mutateSharedGoalMilestones,
+  saveSharedGoalEvidenceChunks,
+  loadSharedGoalEvidenceBlobUrl,
+  deleteSharedGoalEvidenceChunks,
+  deleteSharedGoal,
 } from '../firebase';
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
@@ -140,6 +154,8 @@ export function useCoachStore(userContext: StoreUserContext | null) {
   latestStateRef.current = state;
   const legacyCoachingRef = useRef<CoachingRecord[]>([]);
   const routedCoachingRef = useRef<CoachingRecord[]>([]);
+  const legacyGoalsRef = useRef<GrowthGoal[]>([]);
+  const routedGoalsRef = useRef<GrowthGoal[]>([]);
 
   const refreshSupervisors = useCallback(async () => {
     setLoadingSupervisors(true);
@@ -180,6 +196,8 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     setLoadingRecords(true);
     legacyCoachingRef.current = [];
     routedCoachingRef.current = [];
+    legacyGoalsRef.current = [];
+    routedGoalsRef.current = [];
 
     const syncPromises: Array<Promise<unknown>> = [];
     if (userContext.role === 'supervisor' || userContext.role === 'admin' || userContext.isAdmin) {
@@ -255,6 +273,34 @@ export function useCoachStore(userContext: StoreUserContext | null) {
       }
     );
 
+    const mergeGoalLists = (routed: GrowthGoal[], legacy: GrowthGoal[]): GrowthGoal[] => {
+      const map = new Map<string, GrowthGoal>();
+      for (const r of routed) map.set(r.id, r);
+      for (const l of legacy) {
+        if (!map.has(l.id)) map.set(l.id, l);
+      }
+      return Array.from(map.values()).sort((a, b) => b.id.localeCompare(a.id));
+    };
+
+    const unsubscribeGoals = subscribeUserSharedGoals(
+      userContext.uid,
+      {
+        isSupervisor: userContext.role === 'supervisor',
+        isAdmin: Boolean(userContext.isAdmin),
+      },
+      (routedList) => {
+        if (!active) return;
+        routedGoalsRef.current = routedList;
+        setState((prev) => ({
+          ...prev,
+          goals: mergeGoalLists(routedList, legacyGoalsRef.current),
+        }));
+      },
+      (err) => {
+        console.error('Error subscribing shared goals:', err);
+      }
+    );
+
     Promise.all([
       loadUserPersonalRecords(userContext.uid),
       loadSharedPlcPosts(),
@@ -297,6 +343,8 @@ export function useCoachStore(userContext: StoreUserContext | null) {
           }
         }
 
+        legacyGoalsRef.current = goals;
+        const combinedGoals = mergeGoalLists(routedGoalsRef.current, goals);
         legacyCoachingRef.current = legacyCoachingRecords;
         const combinedCoaching = mergeCoachingLists(
           routedCoachingRef.current,
@@ -333,7 +381,7 @@ export function useCoachStore(userContext: StoreUserContext | null) {
           ...prev,
           role: userContext.role,
           schoolName: userContext.schoolName,
-          goals,
+          goals: combinedGoals,
           teachingLogs,
           supervisionPlans,
           coachingRecords: combinedCoaching,
@@ -354,6 +402,7 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     return () => {
       active = false;
       unsubscribeAppointments();
+      unsubscribeGoals();
     };
   }, [
     userContext?.uid,
@@ -399,130 +448,414 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     [appendAccessLog]
   );
 
-  const toggleMilestone = useCallback(
-    (goalId: string, milestoneId: string) => {
-      setState((prev) => {
-        let updatedGoal: GrowthGoal | null = null;
-        const goals = prev.goals.map((g) => {
-          if (g.id !== goalId) return g;
-          updatedGoal = {
-            ...g,
-            updatedAt: formatThaiDate(),
-            milestones: g.milestones.map((m) =>
-              m.id === milestoneId ? { ...m, completed: !m.completed } : m
-            ),
-          };
-          return updatedGoal;
-        });
+  const mutateGoalMilestones = useCallback(
+    async (
+      goalId: string,
+      updater: (currentMilestones: GrowthMilestone[]) => GrowthMilestone[],
+      logAction?: string
+    ): Promise<GrowthGoal | null> => {
+      const target = latestStateRef.current.goals.find((g) => g.id === goalId);
+      if (!target) return null;
+      const nowLabel = formatThaiDate();
+      const optimisticMilestones = updater(target.milestones);
+      const optimisticGoal: GrowthGoal = {
+        ...target,
+        milestones: optimisticMilestones,
+        updatedAt: nowLabel,
+      };
 
-        if (updatedGoal && userContext?.uid) {
-          saveUserPersonalRecord(
-            userContext.uid,
-            'goal',
-            goalId,
-            updatedGoal as unknown as Record<string, unknown>,
-            true
-          ).catch((e) => console.error(e));
+      setState((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) => (g.id === goalId ? optimisticGoal : g)),
+        accessLogs: logAction
+          ? appendAccessLog(prev, logAction, 'แฟ้มพัฒนาวิชาชีพรายเป้าหมาย (PDCA)')
+          : prev.accessLogs,
+      }));
+
+      if (userContext?.uid) {
+        if (target.supervisorUid) {
+          const persisted = await mutateSharedGoalMilestones(goalId, nowLabel, updater);
+          if (persisted) {
+            setState((prev) => ({
+              ...prev,
+              goals: prev.goals.map((g) => (g.id === goalId ? persisted : g)),
+            }));
+          }
+          return persisted || optimisticGoal;
         }
-
-        return {
-          ...prev,
-          goals,
-          accessLogs: appendAccessLog(
-            prev,
-            'อัปเดตความก้าวหน้าเป้าหมายพัฒนาตนเอง',
-            'ติดตามการเติบโตของครู (Growth Space)'
-          ),
-        };
-      });
+        await saveUserPersonalRecord(
+          userContext.uid,
+          'goal',
+          goalId,
+          stripUndefined(optimisticGoal as unknown as Record<string, unknown>),
+          true
+        ).catch((e) => console.error(e));
+      }
+      return optimisticGoal;
     },
     [appendAccessLog, userContext?.uid]
   );
 
+  const toggleMilestone = useCallback(
+    (goalId: string, milestoneId: string) => {
+      void mutateGoalMilestones(
+        goalId,
+        (current) =>
+          current.map((m) => {
+            if (m.id !== milestoneId) return m;
+            const nextDone = !(m.workStatus === 'ดำเนินการแล้ว' || (!m.workStatus && m.completed));
+            const nextStatus: MilestoneWorkStatus = nextDone ? 'ดำเนินการแล้ว' : 'กำลังดำเนินการ';
+            return { ...m, completed: nextDone, workStatus: nextStatus };
+          }),
+        'อัปเดตความก้าวหน้าเป้าหมายพัฒนาตนเอง'
+      );
+    },
+    [mutateGoalMilestones]
+  );
+
+  const uploadGoalMilestoneEvidence = useCallback(
+    async (
+      goalId: string,
+      milestoneId: string,
+      fileOrBlob: Blob,
+      meta: {
+        kind: 'image' | 'file';
+        title: string;
+        fileName: string;
+        mimeType: string;
+        sizeBytes: number;
+      },
+      onProgress?: (percent: number) => void
+    ): Promise<GoalEvidenceItem> => {
+      const target = latestStateRef.current.goals.find((g) => g.id === goalId);
+      if (!target) {
+        throw new Error('ไม่พบเป้าหมายที่ต้องการแนบหลักฐาน');
+      }
+      const chunkKey = `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      let chunkCount: number | undefined;
+
+      if (userContext?.uid && target.supervisorUid) {
+        chunkCount = await saveSharedGoalEvidenceChunks(
+          goalId,
+          userContext.uid,
+          chunkKey,
+          fileOrBlob,
+          onProgress
+        );
+      } else {
+        throw new Error(
+          'กรุณาเชื่อมโยงเป้าหมายกับ ศน. ในระบบก่อน เพื่ออัปโหลดไฟล์หลักฐานแบบแบ่งปันได้อย่างปลอดภัย'
+        );
+      }
+
+      const newEvidence: GoalEvidenceItem = {
+        id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: meta.kind,
+        title: meta.title.trim() || meta.fileName,
+        fileName: meta.fileName,
+        mimeType: meta.mimeType,
+        sizeBytes: meta.sizeBytes,
+        chunkCount,
+        chunkKey,
+        addedAt: formatThaiDate(),
+        addedByUid: userContext?.uid,
+        addedByName: userContext?.displayName || 'ผู้ใช้งาน',
+      };
+
+      await mutateGoalMilestones(
+        goalId,
+        (current) =>
+          current.map((m) =>
+            m.id === milestoneId
+              ? { ...m, evidences: [...(m.evidences || []), newEvidence] }
+              : m
+          ),
+        `แนบหลักฐานประกอบในเป้าหมายพัฒนาครู: ${newEvidence.title}`
+      );
+
+      return newEvidence;
+    },
+    [mutateGoalMilestones, userContext?.displayName, userContext?.uid]
+  );
+
+  const loadGoalEvidenceBlobUrl = useCallback(
+    async (goalId: string, evidence: GoalEvidenceItem): Promise<string> => {
+      if (evidence.dataUrl) return evidence.dataUrl;
+      if (!evidence.chunkKey) {
+        throw new Error('ไม่พบข้อมูลไฟล์หลักฐาน');
+      }
+      return loadSharedGoalEvidenceBlobUrl(
+        goalId,
+        evidence.chunkKey,
+        evidence.mimeType || 'application/octet-stream'
+      );
+    },
+    []
+  );
+
+  const removeGoalMilestoneEvidence = useCallback(
+    async (goalId: string, milestoneId: string, evidence: GoalEvidenceItem): Promise<void> => {
+      const target = latestStateRef.current.goals.find((g) => g.id === goalId);
+      if (userContext?.uid && target?.supervisorUid && evidence.chunkKey) {
+        await deleteSharedGoalEvidenceChunks(goalId, evidence.chunkKey).catch(() => undefined);
+      }
+      await mutateGoalMilestones(
+        goalId,
+        (current) =>
+          current.map((m) =>
+            m.id === milestoneId
+              ? {
+                  ...m,
+                  evidences: (m.evidences || []).filter((item) => item.id !== evidence.id),
+                }
+              : m
+          ),
+        `ลบหลักฐานประกอบในเป้าหมายพัฒนาครู: ${evidence.title}`
+      );
+    },
+    [mutateGoalMilestones, userContext?.uid]
+  );
+
   const addGoal = useCallback(
-    (goal: Omit<GrowthGoal, 'id' | 'updatedAt'>) => {
+    async (goal: Omit<GrowthGoal, 'id' | 'updatedAt'>): Promise<void> => {
+      const selectedSup = goal.supervisorUid
+        ? supervisors.find((s) => s.uid === goal.supervisorUid)
+        : undefined;
+      if (userContext?.uid && !selectedSup) {
+        throw new Error('กรุณาเลือกคู่คิด / ศึกษานิเทศก์ที่มีรายชื่อในระบบ S-COACH เท่านั้น');
+      }
+
+      const selectedTeacher = goal.teacherUid
+        ? teachers.find((t) => t.uid === goal.teacherUid)
+        : undefined;
+
+      const canSelfConfirm = Boolean(
+        selectedSup &&
+          (userContext?.isAdmin ||
+            (selectedSup.uid === userContext?.uid &&
+              (userContext?.role === 'supervisor' ||
+                supervisors.some((s) => s.uid === userContext?.uid))))
+      );
+
       const newGoal: GrowthGoal = {
         ...goal,
         id: `goal_${Date.now()}`,
+        createdByUid: userContext?.uid,
+        supervisorUid: selectedSup?.uid,
+        coCreatedWith: selectedSup?.displayName || goal.coCreatedWith,
+        supervisorRole: selectedSup?.role,
+        teacherUid:
+          selectedTeacher?.uid ||
+          (userContext?.role === 'teacher' ? userContext?.uid : goal.teacherUid),
+        teacherName:
+          selectedTeacher?.displayName || goal.teacherName || userContext?.displayName || 'ครูผู้สอน',
+        schoolName:
+          selectedTeacher?.schoolName || goal.schoolName || userContext?.schoolName || 'โรงเรียนในเครือข่าย',
+        subjectGroup:
+          goal.subjectGroup ||
+          selectedTeacher?.subjectGroup ||
+          selectedSup?.subjectGroup ||
+          userContext?.subjectGroup ||
+          undefined,
+        goalConfirmation: canSelfConfirm ? 'ยืนยันแล้ว' : 'รอ ศน. ยืนยัน',
+        ...(canSelfConfirm
+          ? {
+              confirmedByUid: userContext?.uid,
+              confirmedByName: userContext?.displayName,
+            }
+          : {}),
         updatedAt: formatThaiDate(),
       };
+
       if (userContext?.uid) {
-        saveUserPersonalRecord(
-          userContext.uid,
-          'goal',
-          newGoal.id,
-          newGoal as unknown as Record<string, unknown>,
-          false
-        ).catch((e) => console.error(e));
+        if (newGoal.supervisorUid) {
+          await saveSharedGoal(newGoal, userContext.uid, true);
+        } else {
+          await saveUserPersonalRecord(
+            userContext.uid,
+            'goal',
+            newGoal.id,
+            stripUndefined(newGoal as unknown as Record<string, unknown>),
+            false
+          );
+        }
       }
+
       setState((prev) => ({
         ...prev,
-        goals: [newGoal, ...prev.goals],
+        goals: [newGoal, ...prev.goals.filter((g) => g.id !== newGoal.id)],
         accessLogs: appendAccessLog(
           prev,
-          `ตั้งเป้าหมายการพัฒนาใหม่: ${goal.title}`,
+          `ตั้งเป้าหมายการพัฒนาใหม่: ${newGoal.title} (คู่คิด: ${newGoal.coCreatedWith})`,
           'วางแผนพัฒนาตนเองร่วมกับ ศน.'
         ),
       }));
     },
-    [appendAccessLog, userContext?.uid]
+    [
+      appendAccessLog,
+      supervisors,
+      teachers,
+      userContext?.displayName,
+      userContext?.isAdmin,
+      userContext?.role,
+      userContext?.schoolName,
+      userContext?.subjectGroup,
+      userContext?.uid,
+    ]
   );
 
   const updateGoal = useCallback(
-    (goalId: string, updates: Partial<Omit<GrowthGoal, 'id'>>) => {
-      setState((prev) => {
-        let updatedGoal: GrowthGoal | null = null;
-        const goals = prev.goals.map((g) => {
-          if (g.id !== goalId) return g;
-          updatedGoal = {
-            ...g,
-            ...updates,
-            updatedAt: formatThaiDate(),
-          };
-          return updatedGoal;
-        });
+    async (
+      goalId: string,
+      updates: Partial<Omit<GrowthGoal, 'id'>>,
+      logAction?: string
+    ): Promise<void> => {
+      const existingGoal = latestStateRef.current.goals.find((g) => g.id === goalId);
+      if (!existingGoal) return;
 
-        if (updatedGoal && userContext?.uid) {
-          upsertUserPersonalRecord(
+      const targetSupUid = updates.supervisorUid ?? existingGoal.supervisorUid;
+      const selectedSup = targetSupUid
+        ? supervisors.find((s) => s.uid === targetSupUid)
+        : undefined;
+      const targetTeacherUid = updates.teacherUid ?? existingGoal.teacherUid;
+      const selectedTeacher = targetTeacherUid
+        ? teachers.find((t) => t.uid === targetTeacherUid)
+        : undefined;
+
+      const isChangingSupervisor = Boolean(
+        updates.supervisorUid && updates.supervisorUid !== existingGoal.supervisorUid
+      );
+      const canConfirm = Boolean(
+        userContext?.isAdmin ||
+          (targetSupUid &&
+            targetSupUid === userContext?.uid &&
+            (userContext?.role === 'supervisor' ||
+              supervisors.some((s) => s.uid === userContext?.uid)))
+      );
+
+      let nextConfirmation = updates.goalConfirmation ?? existingGoal.goalConfirmation;
+      let nextConfirmedByUid = existingGoal.confirmedByUid;
+      let nextConfirmedByName = existingGoal.confirmedByName;
+      let nextRejectionReason =
+        updates.rejectionReason !== undefined
+          ? updates.rejectionReason
+          : existingGoal.rejectionReason;
+
+      if (isChangingSupervisor && !userContext?.isAdmin) {
+        nextConfirmation = 'รอ ศน. ยืนยัน';
+        nextConfirmedByUid = undefined;
+        nextConfirmedByName = undefined;
+        nextRejectionReason = undefined;
+      } else if (
+        updates.goalConfirmation === 'ยืนยันแล้ว' ||
+        updates.goalConfirmation === 'ปฏิเสธ'
+      ) {
+        if (canConfirm) {
+          nextConfirmation = updates.goalConfirmation;
+          nextConfirmedByUid = userContext?.uid;
+          nextConfirmedByName = userContext?.displayName;
+          if (updates.goalConfirmation === 'ยืนยันแล้ว') {
+            nextRejectionReason = undefined;
+          }
+        } else {
+          nextConfirmation = existingGoal.goalConfirmation || 'รอ ศน. ยืนยัน';
+          nextRejectionReason = existingGoal.rejectionReason;
+        }
+      } else if (updates.goalConfirmation === 'รอ ศน. ยืนยัน') {
+        if (canConfirm || isChangingSupervisor || existingGoal.createdByUid === userContext?.uid) {
+          nextConfirmation = 'รอ ศน. ยืนยัน';
+          nextConfirmedByUid = undefined;
+          nextConfirmedByName = undefined;
+          nextRejectionReason = undefined;
+        }
+      }
+
+      const updatedGoal: GrowthGoal = {
+        ...existingGoal,
+        ...updates,
+        ...(selectedTeacher
+          ? {
+              teacherUid: selectedTeacher.uid,
+              teacherName: selectedTeacher.displayName,
+              schoolName: selectedTeacher.schoolName,
+            }
+          : {}),
+        ...(selectedSup
+          ? {
+              supervisorUid: selectedSup.uid,
+              coCreatedWith: selectedSup.displayName,
+              supervisorRole: selectedSup.role,
+            }
+          : {}),
+        goalConfirmation: nextConfirmation,
+        confirmedByUid: nextConfirmedByUid,
+        confirmedByName: nextConfirmedByName,
+        rejectionReason: nextRejectionReason,
+        updatedAt: formatThaiDate(),
+      };
+
+      if (userContext?.uid) {
+        if (updatedGoal.supervisorUid) {
+          const isLegacyUpgrade = !existingGoal.supervisorUid;
+          await saveSharedGoal(
+            updatedGoal,
+            updatedGoal.createdByUid || userContext.uid,
+            isLegacyUpgrade
+          );
+          if (isLegacyUpgrade) {
+            legacyGoalsRef.current = legacyGoalsRef.current.filter((g) => g.id !== goalId);
+            await deleteUserPersonalRecord(userContext.uid, goalId).catch(() => undefined);
+          }
+        } else {
+          await upsertUserPersonalRecord(
             userContext.uid,
             'goal',
             goalId,
             stripUndefined(updatedGoal as unknown as Record<string, unknown>)
-          ).catch((e) => console.error(e));
+          );
         }
+      }
 
-        return {
-          ...prev,
-          goals,
-          accessLogs: appendAccessLog(
-            prev,
-            `แก้ไขเป้าหมายพัฒนาครู: ${updatedGoal ? (updatedGoal as GrowthGoal).title : goalId}`,
-            'ปรับปรุงเป้าหมายการพัฒนาตนเอง'
-          ),
-        };
-      });
+      setState((prev) => ({
+        ...prev,
+        goals: prev.goals.map((g) => (g.id === goalId ? updatedGoal : g)),
+        accessLogs: appendAccessLog(
+          prev,
+          `${logAction || 'แก้ไขเป้าหมายพัฒนาครู'}: ${updatedGoal.title}`,
+          'ปรับปรุงเป้าหมายการพัฒนาตนเอง'
+        ),
+      }));
     },
-    [appendAccessLog, userContext?.uid]
+    [
+      appendAccessLog,
+      supervisors,
+      teachers,
+      userContext?.displayName,
+      userContext?.isAdmin,
+      userContext?.role,
+      userContext?.uid,
+    ]
   );
 
   const deleteGoal = useCallback(
-    (goalId: string) => {
-      setState((prev) => {
-        const target = prev.goals.find((g) => g.id === goalId);
-        const goals = prev.goals.filter((g) => g.id !== goalId);
-        if (userContext?.uid) {
-          deleteUserPersonalRecord(userContext.uid, goalId).catch((e) => console.error(e));
+    async (goalId: string): Promise<void> => {
+      const target = latestStateRef.current.goals.find((g) => g.id === goalId);
+      if (userContext?.uid) {
+        if (target?.supervisorUid) {
+          await deleteSharedGoal(goalId);
         }
-        return {
-          ...prev,
-          goals,
-          accessLogs: appendAccessLog(
-            prev,
-            `ลบเป้าหมายพัฒนาครู: ${target?.title || goalId}`,
-            'จัดการรายการเป้าหมายในพื้นที่ส่วนตัว'
-          ),
-        };
-      });
+        await deleteUserPersonalRecord(userContext.uid, goalId).catch(() => undefined);
+      }
+      legacyGoalsRef.current = legacyGoalsRef.current.filter((g) => g.id !== goalId);
+      setState((prev) => ({
+        ...prev,
+        goals: prev.goals.filter((g) => g.id !== goalId),
+        accessLogs: appendAccessLog(
+          prev,
+          `ลบเป้าหมายพัฒนาครู: ${target?.title || goalId}`,
+          'จัดการรายการเป้าหมายร่วมพัฒนา'
+        ),
+      }));
     },
     [appendAccessLog, userContext?.uid]
   );
@@ -900,11 +1233,11 @@ export function useCoachStore(userContext: StoreUserContext | null) {
             false
           );
           if (options?.chunkedFile) {
-            await deleteAppointmentFileChunks(recordId).catch(() => undefined);
+            await deleteAppointmentFileChunks(recordId, 'prep').catch(() => undefined);
             await deleteUserFileChunks(userContext.uid, recordId).catch(() => undefined);
-            await saveAppointmentFileChunks(recordId, userContext.uid, options.chunkedFile);
+            await saveAppointmentFileChunks(recordId, userContext.uid, options.chunkedFile, undefined, 'prep');
           } else if (options?.removePrepAttachment || updates.prepAttachmentDataUrl) {
-            await deleteAppointmentFileChunks(recordId).catch(() => undefined);
+            await deleteAppointmentFileChunks(recordId, 'prep').catch(() => undefined);
             await deleteUserFileChunks(userContext.uid, recordId).catch(() => undefined);
           }
         } else {
@@ -971,29 +1304,288 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     [appendAccessLog, userContext?.uid]
   );
 
-  const loadCoachingAttachmentBlobUrl = useCallback(
-    async (rec: CoachingRecord): Promise<string | null> => {
-      if (rec.prepAttachmentDataUrl) {
-        return rec.prepAttachmentDataUrl;
+  const loadCoachingSlotAttachmentBlobUrl = useCallback(
+    async (rec: CoachingRecord, slot: CoachingAttachmentSlot): Promise<string | null> => {
+      let dataUrl: string | undefined;
+      let chunkCount: number | undefined;
+      let fileName: string | undefined;
+      let mimeType: string | undefined;
+
+      if (slot === 'prep') {
+        dataUrl = rec.prepAttachmentDataUrl;
+        chunkCount = rec.prepAttachmentChunkCount;
+        fileName = rec.prepAttachmentFileName;
+        mimeType = rec.prepAttachmentMimeType;
+      } else if (slot === 'tref') {
+        dataUrl = rec.teacherReflection?.evidenceDataUrl;
+        chunkCount = rec.teacherReflection?.evidenceChunkCount;
+        fileName = rec.teacherReflection?.evidenceFileName;
+        mimeType = rec.teacherReflection?.evidenceMimeType;
+      } else {
+        dataUrl = rec.supervisionResult?.evidenceFileDataUrl;
+        chunkCount = rec.supervisionResult?.evidenceFileChunkCount;
+        fileName = rec.supervisionResult?.evidenceFileName;
+        mimeType = rec.supervisionResult?.evidenceFileMimeType;
       }
-      if (rec.prepAttachmentChunkCount && rec.prepAttachmentChunkCount > 0 && userContext?.uid) {
+
+      if (dataUrl) return dataUrl;
+      if (chunkCount && chunkCount > 0 && userContext?.uid) {
         const inferredMime =
-          rec.prepAttachmentFileName?.toLowerCase().endsWith('.pdf') &&
-          (!rec.prepAttachmentMimeType || rec.prepAttachmentMimeType === 'application/octet-stream')
+          fileName?.toLowerCase().endsWith('.pdf') &&
+          (!mimeType || mimeType === 'application/octet-stream')
             ? 'application/pdf'
-            : rec.prepAttachmentMimeType || 'application/octet-stream';
+            : mimeType || 'application/octet-stream';
+        const fallbackFileId = slot === 'prep' ? rec.id : `${rec.id}_${slot}`;
         if (rec.supervisorUid) {
           try {
-            return await loadAppointmentFileAsBlobUrl(rec.id, inferredMime);
+            return await loadAppointmentFileAsBlobUrl(rec.id, inferredMime, slot);
           } catch {
-            return loadUserFileAsBlobUrl(userContext.uid, rec.id, inferredMime);
+            return loadUserFileAsBlobUrl(userContext.uid, fallbackFileId, inferredMime);
           }
         }
-        return loadUserFileAsBlobUrl(userContext.uid, rec.id, inferredMime);
+        return loadUserFileAsBlobUrl(userContext.uid, fallbackFileId, inferredMime);
       }
       return null;
     },
     [userContext?.uid]
+  );
+
+  const loadCoachingAttachmentBlobUrl = useCallback(
+    async (rec: CoachingRecord): Promise<string | null> =>
+      loadCoachingSlotAttachmentBlobUrl(rec, 'prep'),
+    [loadCoachingSlotAttachmentBlobUrl]
+  );
+
+  const saveTeacherReflection = useCallback(
+    async (
+      recordId: string,
+      reflection: Omit<TeacherPostSupervisionReflection, 'submittedByUid' | 'submittedByName' | 'updatedAt'>,
+      options?: { chunkedFile?: File; removeEvidence?: boolean }
+    ): Promise<void> => {
+      const existingRec = latestStateRef.current.coachingRecords.find((r) => r.id === recordId);
+      if (!existingRec) return;
+
+      const prevRef = existingRec.teacherReflection;
+      const newChunkCount =
+        options?.chunkedFile && userContext?.uid
+          ? Math.max(1, Math.ceil(options.chunkedFile.size / PORTFOLIO_CHUNK_RAW_BYTES))
+          : undefined;
+
+      const nextReflection: TeacherPostSupervisionReflection = {
+        receivedFromSupervision: reflection.receivedFromSupervision.trim(),
+        learnedFromCoaching: reflection.learnedFromCoaching.trim(),
+        plannedImprovements: reflection.plannedImprovements.trim(),
+        learningDevelopmentApproach: reflection.learningDevelopmentApproach.trim(),
+        supportNeededFromSupervisor: reflection.supportNeededFromSupervisor.trim(),
+        evidenceNote: reflection.evidenceNote?.trim() || undefined,
+        evidenceLink: reflection.evidenceLink?.trim() || undefined,
+        evidenceDataUrl: options?.removeEvidence
+          ? undefined
+          : newChunkCount !== undefined
+            ? undefined
+            : reflection.evidenceDataUrl ?? prevRef?.evidenceDataUrl,
+        evidenceFileName: options?.removeEvidence
+          ? undefined
+          : reflection.evidenceFileName ?? prevRef?.evidenceFileName,
+        evidenceMimeType: options?.removeEvidence
+          ? undefined
+          : reflection.evidenceMimeType ?? prevRef?.evidenceMimeType,
+        evidenceSizeBytes: options?.removeEvidence
+          ? undefined
+          : reflection.evidenceSizeBytes ?? prevRef?.evidenceSizeBytes,
+        evidenceChunkCount: options?.removeEvidence
+          ? undefined
+          : newChunkCount !== undefined
+            ? newChunkCount
+            : reflection.evidenceDataUrl
+              ? undefined
+              : prevRef?.evidenceChunkCount,
+        submittedByUid: userContext?.uid,
+        submittedByName: userContext?.displayName || existingRec.teacherName,
+        updatedAt: formatThaiDate(),
+      };
+
+      const cleanedRef = stripUndefined(
+        nextReflection as unknown as Record<string, unknown>
+      ) as unknown as TeacherPostSupervisionReflection;
+
+      let mergedRecord: CoachingRecord = {
+        ...existingRec,
+        teacherReflection: cleanedRef,
+      };
+
+      if (userContext?.uid) {
+        if (existingRec.supervisorUid) {
+          if (options?.chunkedFile) {
+            await deleteAppointmentFileChunks(recordId, 'tref').catch(() => undefined);
+            await saveAppointmentFileChunks(
+              recordId,
+              userContext.uid,
+              options.chunkedFile,
+              undefined,
+              'tref'
+            );
+          } else if (options?.removeEvidence || reflection.evidenceDataUrl) {
+            await deleteAppointmentFileChunks(recordId, 'tref').catch(() => undefined);
+          }
+          const serverUpdated = await saveSharedCoachingPayloadSection(
+            recordId,
+            'teacherReflection',
+            cleanedRef
+          );
+          if (serverUpdated) mergedRecord = serverUpdated;
+        } else {
+          const fallbackFileId = `${recordId}_tref`;
+          if (options?.chunkedFile) {
+            await deleteUserFileChunks(userContext.uid, fallbackFileId).catch(() => undefined);
+            await saveUserFileChunks(userContext.uid, fallbackFileId, options.chunkedFile);
+          } else if (options?.removeEvidence || reflection.evidenceDataUrl) {
+            await deleteUserFileChunks(userContext.uid, fallbackFileId).catch(() => undefined);
+          }
+          await upsertUserPersonalRecord(
+            userContext.uid,
+            'coaching_record',
+            recordId,
+            stripUndefined(mergedRecord as unknown as Record<string, unknown>)
+          );
+        }
+      }
+
+      setState((prev) => {
+        const coachingRecords = prev.coachingRecords.map((rec) =>
+          rec.id === recordId ? mergedRecord : rec
+        );
+        return {
+          ...prev,
+          coachingRecords,
+          supervisedTeachers: deriveSupervisedTeachers(coachingRecords),
+          accessLogs: appendAccessLog(
+            prev,
+            `บันทึกสะท้อนคิดหลังรับการนิเทศ: ${existingRec.topic}`,
+            'บันทึกสิ่งที่ได้เรียนรู้และการนำไปใช้จริงร่วมกับ ศน.'
+          ),
+        };
+      });
+    },
+    [appendAccessLog, userContext?.displayName, userContext?.uid]
+  );
+
+  const saveSupervisionResult = useCallback(
+    async (
+      recordId: string,
+      result: Omit<SupervisorResultRecord, 'submittedByUid' | 'submittedByName' | 'updatedAt'>,
+      options?: { chunkedFile?: File; removeEvidenceFile?: boolean }
+    ): Promise<void> => {
+      const existingRec = latestStateRef.current.coachingRecords.find((r) => r.id === recordId);
+      if (!existingRec) return;
+
+      const prevRes = existingRec.supervisionResult;
+      const newChunkCount =
+        options?.chunkedFile && userContext?.uid
+          ? Math.max(1, Math.ceil(options.chunkedFile.size / PORTFOLIO_CHUNK_RAW_BYTES))
+          : undefined;
+
+      const nextResult: SupervisorResultRecord = {
+        supervisionTopicCovered: result.supervisionTopicCovered.trim(),
+        classroomObservation: result.classroomObservation.trim(),
+        teacherStrengths: result.teacherStrengths.trim(),
+        areasForGrowth: result.areasForGrowth.trim(),
+        coachingSuggestions: result.coachingSuggestions.trim(),
+        sharedDevelopmentPlan: result.sharedDevelopmentPlan.trim(),
+        evidenceImages:
+          result.evidenceImages && result.evidenceImages.length > 0
+            ? result.evidenceImages.slice(0, 3)
+            : undefined,
+        evidenceLink: result.evidenceLink?.trim() || undefined,
+        evidenceFileDataUrl: options?.removeEvidenceFile
+          ? undefined
+          : newChunkCount !== undefined
+            ? undefined
+            : result.evidenceFileDataUrl ?? prevRes?.evidenceFileDataUrl,
+        evidenceFileName: options?.removeEvidenceFile
+          ? undefined
+          : result.evidenceFileName ?? prevRes?.evidenceFileName,
+        evidenceFileMimeType: options?.removeEvidenceFile
+          ? undefined
+          : result.evidenceFileMimeType ?? prevRes?.evidenceFileMimeType,
+        evidenceFileSizeBytes: options?.removeEvidenceFile
+          ? undefined
+          : result.evidenceFileSizeBytes ?? prevRes?.evidenceFileSizeBytes,
+        evidenceFileChunkCount: options?.removeEvidenceFile
+          ? undefined
+          : newChunkCount !== undefined
+            ? newChunkCount
+            : result.evidenceFileDataUrl
+              ? undefined
+              : prevRes?.evidenceFileChunkCount,
+        submittedByUid: userContext?.uid,
+        submittedByName: userContext?.displayName || existingRec.supervisorName,
+        updatedAt: formatThaiDate(),
+      };
+
+      const cleanedRes = stripUndefined(
+        nextResult as unknown as Record<string, unknown>
+      ) as unknown as SupervisorResultRecord;
+
+      let mergedRecord: CoachingRecord = {
+        ...existingRec,
+        supervisionResult: cleanedRes,
+      };
+
+      if (userContext?.uid) {
+        if (existingRec.supervisorUid) {
+          if (options?.chunkedFile) {
+            await deleteAppointmentFileChunks(recordId, 'supres').catch(() => undefined);
+            await saveAppointmentFileChunks(
+              recordId,
+              userContext.uid,
+              options.chunkedFile,
+              undefined,
+              'supres'
+            );
+          } else if (options?.removeEvidenceFile || result.evidenceFileDataUrl) {
+            await deleteAppointmentFileChunks(recordId, 'supres').catch(() => undefined);
+          }
+          const serverUpdated = await saveSharedCoachingPayloadSection(
+            recordId,
+            'supervisionResult',
+            cleanedRes
+          );
+          if (serverUpdated) mergedRecord = serverUpdated;
+        } else {
+          const fallbackFileId = `${recordId}_supres`;
+          if (options?.chunkedFile) {
+            await deleteUserFileChunks(userContext.uid, fallbackFileId).catch(() => undefined);
+            await saveUserFileChunks(userContext.uid, fallbackFileId, options.chunkedFile);
+          } else if (options?.removeEvidenceFile || result.evidenceFileDataUrl) {
+            await deleteUserFileChunks(userContext.uid, fallbackFileId).catch(() => undefined);
+          }
+          await upsertUserPersonalRecord(
+            userContext.uid,
+            'coaching_record',
+            recordId,
+            stripUndefined(mergedRecord as unknown as Record<string, unknown>)
+          );
+        }
+      }
+
+      setState((prev) => {
+        const coachingRecords = prev.coachingRecords.map((rec) =>
+          rec.id === recordId ? mergedRecord : rec
+        );
+        return {
+          ...prev,
+          coachingRecords,
+          supervisedTeachers: deriveSupervisedTeachers(coachingRecords),
+          accessLogs: appendAccessLog(
+            prev,
+            `บันทึกผลการนิเทศของ ศน.: ${existingRec.topic}`,
+            'บันทึกสิ่งที่พบและข้อเสนอแนะเชิงกัลยาณมิตรให้ครูรับทราบ'
+          ),
+        };
+      });
+    },
+    [appendAccessLog, userContext?.displayName, userContext?.uid]
   );
 
   const updateCoachingFollowUp = useCallback(
@@ -1610,6 +2202,10 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     refreshTeachers,
     setRole,
     toggleMilestone,
+    mutateGoalMilestones,
+    uploadGoalMilestoneEvidence,
+    loadGoalEvidenceBlobUrl,
+    removeGoalMilestoneEvidence,
     addGoal,
     updateGoal,
     deleteGoal,
@@ -1623,6 +2219,9 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     updateCoachingRecord,
     deleteCoachingRecord,
     loadCoachingAttachmentBlobUrl,
+    loadCoachingSlotAttachmentBlobUrl,
+    saveTeacherReflection,
+    saveSupervisionResult,
     updateCoachingFollowUp,
     addPlcPost,
     updatePlcPost,

@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Check,
   BookMarked,
+  Pencil,
 } from 'lucide-react';
 import {
   ScoachState,
@@ -39,6 +40,7 @@ interface ProfileScreenProps {
     roleLabel: string;
   };
   hasCustomPhoto?: boolean;
+  onUpdateDisplayName?: (displayName: string) => Promise<void>;
   onUploadProfilePhoto: (file: File) => Promise<void>;
   onResetProfilePhoto?: () => Promise<void>;
   onUpdateSubjectGroup?: (subjectGroup: string) => Promise<void>;
@@ -54,6 +56,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   currentUserUid,
   userInfo,
   hasCustomPhoto = false,
+  onUpdateDisplayName,
   onUploadProfilePhoto,
   onResetProfilePhoto,
   onUpdateSubjectGroup,
@@ -71,9 +74,54 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [savingSubject, setSavingSubject] = useState(false);
   const [subjectSaved, setSubjectSaved] = useState(false);
   const [subjectError, setSubjectError] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(userInfo.displayName);
+  const [savingName, setSavingName] = useState(false);
+  const [nameSaved, setNameSaved] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [confirmDeletePostTitle, setConfirmDeletePostTitle] = useState<string>('');
   const [deletingPost, setDeletingPost] = useState(false);
+
+  const handleStartEditName = () => {
+    setNameDraft(userInfo.displayName);
+    setNameError(null);
+    setNameSaved(false);
+    setEditingName(true);
+  };
+
+  const handleCancelEditName = () => {
+    setNameDraft(userInfo.displayName);
+    setNameError(null);
+    setEditingName(false);
+  };
+
+  const handleSaveDisplayName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateDisplayName || savingName) return;
+    const trimmed = nameDraft.trim();
+    if (!trimmed) {
+      setNameError('กรุณากรอกชื่อผู้ใช้งาน');
+      return;
+    }
+    if (trimmed === userInfo.displayName) {
+      setEditingName(false);
+      return;
+    }
+    setNameError(null);
+    setNameSaved(false);
+    setSavingName(true);
+    try {
+      await onUpdateDisplayName(trimmed);
+      setEditingName(false);
+      setNameSaved(true);
+      setTimeout(() => setNameSaved(false), 3000);
+    } catch (err) {
+      setNameError(err instanceof Error ? err.message : 'ไม่สามารถบันทึกชื่อผู้ใช้งานได้');
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   const handleSaveSubjectGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,8 +331,65 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         <h2 className="text-base font-semibold text-slate-900 mb-3">ข้อมูลบัญชีและการจัดการพื้นที่ส่วนตัว</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-            <p className="text-xs text-slate-500">ชื่อผู้ใช้งาน (บัญชี Google)</p>
-            <p className="mt-0.5 font-semibold text-slate-900">{userInfo.displayName}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-slate-500">ชื่อผู้ใช้งาน</p>
+              <div className="flex items-center gap-2 shrink-0">
+                {nameSaved && !editingName && (
+                  <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    บันทึกแล้ว
+                  </span>
+                )}
+                {onUpdateDisplayName && !editingName && (
+                  <button
+                    type="button"
+                    onClick={handleStartEditName}
+                    className="text-xs font-semibold text-sky-700 hover:text-sky-800 inline-flex items-center gap-1 hover:underline"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    แก้ไข
+                  </button>
+                )}
+              </div>
+            </div>
+            {editingName && onUpdateDisplayName ? (
+              <form onSubmit={handleSaveDisplayName} className="mt-2 space-y-2">
+                <input
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => {
+                    setNameDraft(e.target.value);
+                    if (nameError) setNameError(null);
+                  }}
+                  maxLength={120}
+                  autoFocus
+                  placeholder="กรอกชื่อผู้ใช้งาน"
+                  disabled={savingName}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                />
+                {nameError && <p className="text-xs text-red-600">{nameError}</p>}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingName || !nameDraft.trim()}
+                    className="min-h-[36px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                  >
+                    {savingName && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    บันทึกชื่อ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingName}
+                    onClick={handleCancelEditName}
+                    className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                  >
+                    ยกเลิก
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="mt-0.5 font-semibold text-slate-900 break-words">{userInfo.displayName}</p>
+            )}
           </div>
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
             <p className="text-xs text-slate-500">บทบาทในการเข้าใช้งาน</p>

@@ -26,6 +26,7 @@ import {
   fetchUserWorkspaceProfile,
   PRIMARY_ADMIN_EMAIL,
   signOutGoogle,
+  updateUserDisplayName,
   updateUserProfilePhoto,
   updateUserSubjectGroup,
   UserWorkspaceProfile,
@@ -123,6 +124,7 @@ interface AuthenticatedWorkspaceProps {
   adminSessionToken: string | null;
   onAdminTokenVerified: (token: string) => void;
   onClearAdminToken: () => void;
+  onProfileDisplayNameUpdated: (displayName: string) => void;
   onProfilePhotoUpdated: (photoURL: string) => void;
   onProfileSubjectGroupUpdated: (subjectGroup: string) => void;
   onSignOut: () => Promise<void>;
@@ -134,6 +136,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   adminSessionToken,
   onAdminTokenVerified,
   onClearAdminToken,
+  onProfileDisplayNameUpdated,
   onProfilePhotoUpdated,
   onProfileSubjectGroupUpdated,
   onSignOut,
@@ -187,6 +190,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     loadingTeachers,
     refreshTeachers,
     toggleMilestone,
+    mutateGoalMilestones,
+    uploadGoalMilestoneEvidence,
+    loadGoalEvidenceBlobUrl,
+    removeGoalMilestoneEvidence,
     addGoal,
     updateGoal,
     deleteGoal,
@@ -200,6 +207,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     updateCoachingRecord,
     deleteCoachingRecord,
     loadCoachingAttachmentBlobUrl,
+    loadCoachingSlotAttachmentBlobUrl,
+    saveTeacherReflection,
+    saveSupervisionResult,
     updateCoachingFollowUp,
     addPlcPost,
     updatePlcPost,
@@ -280,6 +290,16 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     ).length;
   }, [authUser.uid, isAdminUser, state.coachingRecords, state.role]);
 
+  const pendingIncomingGoalsCount = useMemo(() => {
+    if (state.role !== 'supervisor' && !isAdminUser) return 0;
+    return state.goals.filter(
+      (g) =>
+        Boolean(g.supervisorUid) &&
+        (g.goalConfirmation || 'รอ ศน. ยืนยัน') === 'รอ ศน. ยืนยัน' &&
+        (isAdminUser || g.supervisorUid === authUser.uid)
+    ).length;
+  }, [authUser.uid, isAdminUser, state.goals, state.role]);
+
   const visibleMenus = useMemo(() => {
     const filtered = ALL_MAIN_MENUS.filter((m) => {
       if (m.id === 'admin_portal' && !isAdminUser) return false;
@@ -322,6 +342,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     const googleUrl = (authUser.photoURL || '').slice(0, 500);
     const savedUrl = await updateUserProfilePhoto(authUser.uid, googleUrl);
     onProfilePhotoUpdated(savedUrl);
+  };
+
+  const handleUpdateDisplayName = async (nextDisplayName: string) => {
+    const savedName = await updateUserDisplayName(authUser.uid, nextDisplayName);
+    onProfileDisplayNameUpdated(savedName);
   };
 
   const handleUpdateSubjectGroup = async (nextSubjectGroup: string) => {
@@ -368,6 +393,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             onNavigate={handleNavigate}
             onAskAiPreset={handleAskAiPreset}
             authenticatedUser={{
+              uid: authUser.uid,
               displayName,
               photoURL: displayAvatar,
               schoolName: displaySchool,
@@ -381,6 +407,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             onNavigate={handleNavigate}
             onAskAiPreset={handleAskAiPreset}
             authenticatedUser={{
+              uid: authUser.uid,
               displayName,
               photoURL: displayAvatar,
               schoolName: displaySchool,
@@ -398,7 +425,21 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         return (
           <GrowthGoalsScreen
             state={state}
+            currentUserName={displayName}
+            currentUserUid={authUser.uid}
+            currentUserSubjectGroup={userProfile.subjectGroup}
+            isAdminUser={isAdminUser}
+            supervisors={supervisors}
+            loadingSupervisors={loadingSupervisors}
+            onRefreshSupervisors={refreshSupervisors}
+            teachers={teachers}
+            loadingTeachers={loadingTeachers}
+            onRefreshTeachers={refreshTeachers}
             onToggleMilestone={toggleMilestone}
+            onMutateGoalMilestones={mutateGoalMilestones}
+            onUploadGoalEvidence={uploadGoalMilestoneEvidence}
+            onLoadGoalEvidenceBlobUrl={loadGoalEvidenceBlobUrl}
+            onRemoveGoalEvidence={removeGoalMilestoneEvidence}
             onAddGoal={addGoal}
             onUpdateGoal={updateGoal}
             onDeleteGoal={deleteGoal}
@@ -412,6 +453,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             onUpdateLog={updateTeachingLog}
             onDeleteLog={deleteTeachingLog}
             onReflectWithAi={handleReflectWithAi}
+            onOpenCoachingRecords={() => setActiveScreen('coaching_record')}
           />
         );
       case 'ai_coach':
@@ -443,6 +485,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             onUpdateCoaching={updateCoachingRecord}
             onDeleteCoaching={deleteCoachingRecord}
             onLoadCoachingAttachment={loadCoachingAttachmentBlobUrl}
+            onLoadCoachingSlotAttachment={loadCoachingSlotAttachmentBlobUrl}
+            onSaveTeacherReflection={saveTeacherReflection}
+            onSaveSupervisionResult={saveSupervisionResult}
             onUpdateFollowUp={updateCoachingFollowUp}
           />
         );
@@ -498,6 +543,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               roleLabel: fallbackProfile.title,
             }}
             hasCustomPhoto={Boolean(userProfile.photoURL?.startsWith('data:image/'))}
+            onUpdateDisplayName={handleUpdateDisplayName}
             onUploadProfilePhoto={handleUploadProfilePhoto}
             onResetProfilePhoto={authUser.photoURL ? handleResetProfilePhoto : undefined}
             onUpdateSubjectGroup={handleUpdateSubjectGroup}
@@ -516,6 +562,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onNavigate={handleNavigate}
               onAskAiPreset={handleAskAiPreset}
               authenticatedUser={{
+                uid: authUser.uid,
                 displayName,
                 photoURL: displayAvatar,
                 schoolName: displaySchool,
@@ -802,7 +849,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                   const Icon = item.icon;
                   const active = activeScreen === item.id;
                   const badgeCount =
-                    item.id === 'coaching_record' ? pendingIncomingCoachingCount : 0;
+                    item.id === 'coaching_record'
+                      ? pendingIncomingCoachingCount
+                      : item.id === 'growth_goals'
+                        ? pendingIncomingGoalsCount
+                        : 0;
                   return (
                     <button
                       key={item.id}
@@ -1035,6 +1086,9 @@ function ScoachAuthGate() {
       adminSessionToken={adminSessionToken}
       onAdminTokenVerified={setAdminSessionToken}
       onClearAdminToken={handleClearAdminToken}
+      onProfileDisplayNameUpdated={(nextDisplayName) =>
+        setUserProfile((prev) => (prev ? { ...prev, displayName: nextDisplayName } : prev))
+      }
       onProfilePhotoUpdated={(nextPhotoUrl) =>
         setUserProfile((prev) => (prev ? { ...prev, photoURL: nextPhotoUrl } : prev))
       }
