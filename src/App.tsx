@@ -32,7 +32,7 @@ import {
   UserWorkspaceProfile,
 } from './firebase';
 import { processImageForPdpa } from './utils/pdpaImage';
-import { ScreenId, UserRole, TeachingLog } from './types';
+import { ScreenId, UserRole, TeachingLog, CoachingRecord, PdcaPhase } from './types';
 import { ROLE_PROFILES } from './data/initialState';
 import { useCoachStore } from './store/useCoachStore';
 import { LoginScreen } from './components/LoginScreen';
@@ -375,6 +375,58 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setActiveScreen('ai_coach');
   };
 
+  const handleLinkReflectionToGoal = useCallback(
+    async (goalId: string, phase: PdcaPhase, record: CoachingRecord) => {
+      const linkedAt = new Date().toLocaleDateString('th-TH', {
+        day: 'numeric',
+        month: 'short',
+        year: '2-digit',
+      });
+      await mutateGoalMilestones(
+        goalId,
+        (current) => {
+          if (current.length === 0) return current;
+          const alreadyLinkedAnywhere = current.some((m) =>
+            (m.linkedRecords || []).some(
+              (lr) => lr.sourceType === 'teacher_reflection' && lr.sourceId === record.id
+            )
+          );
+          if (alreadyLinkedAnywhere) return current;
+          const targetIdx = Math.max(
+            0,
+            current.findIndex((m) => m.phase === phase)
+          );
+          return current.map((m, idx) =>
+            idx === targetIdx
+              ? {
+                  ...m,
+                  linkedRecords: [
+                    ...(m.linkedRecords || []),
+                    {
+                      id: `lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      sourceType: 'teacher_reflection',
+                      sourceId: record.id,
+                      label: `สะท้อนคิดหลังนิเทศ: ${record.topic}`,
+                      sourceDateLabel: record.teacherReflection?.updatedAt || record.date,
+                      sourceOwnerName: record.teacherName || displayName,
+                      sourceMenuLabel: 'นัดหมายและไทม์ไลน์นิเทศ',
+                      stage: m.phase || phase,
+                      relationshipType: 'หลักฐานการสะท้อนคิด',
+                      linkedAt,
+                      linkedByUid: authUser.uid,
+                      linkedByName: displayName,
+                    },
+                  ],
+                }
+              : m
+          );
+        },
+        `เชื่อมโยงสะท้อนคิดหลังนิเทศ "${record.topic}" เข้าสู่เป้าหมายพัฒนาครู`
+      );
+    },
+    [authUser.uid, displayName, mutateGoalMilestones]
+  );
+
   const renderScreenContent = () => {
     if (loadingRecords) {
       return (
@@ -443,6 +495,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             onAddGoal={addGoal}
             onUpdateGoal={updateGoal}
             onDeleteGoal={deleteGoal}
+            onNavigate={handleNavigate}
           />
         );
       case 'teaching_log':
@@ -487,6 +540,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             onLoadCoachingAttachment={loadCoachingAttachmentBlobUrl}
             onLoadCoachingSlotAttachment={loadCoachingSlotAttachmentBlobUrl}
             onSaveTeacherReflection={saveTeacherReflection}
+            onLinkReflectionToGoal={handleLinkReflectionToGoal}
             onSaveSupervisionResult={saveSupervisionResult}
             onUpdateFollowUp={updateCoachingFollowUp}
           />

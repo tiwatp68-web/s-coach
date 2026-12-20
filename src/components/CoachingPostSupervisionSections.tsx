@@ -11,12 +11,15 @@ import {
   Lock,
   Paperclip,
   Pencil,
+  Target,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   CoachingAttachmentSlot,
   CoachingRecord,
+  GrowthGoal,
+  PdcaPhase,
   SupervisorResultRecord,
   TeacherPostSupervisionReflection,
 } from '../types';
@@ -97,6 +100,7 @@ function toSafeUrl(raw?: string): string | null {
    ========================================================= */
 interface TeacherReflectionModalProps {
   record: CoachingRecord;
+  goals?: GrowthGoal[];
   onClose: () => void;
   onSave: (
     recordId: string,
@@ -106,12 +110,19 @@ interface TeacherReflectionModalProps {
     >,
     options?: { chunkedFile?: File; removeEvidence?: boolean }
   ) => Promise<void>;
+  onLinkReflectionToGoal?: (
+    goalId: string,
+    phase: PdcaPhase,
+    record: CoachingRecord
+  ) => Promise<void>;
 }
 
 export const TeacherReflectionModal: React.FC<TeacherReflectionModalProps> = ({
   record,
+  goals = [],
   onClose,
   onSave,
+  onLinkReflectionToGoal,
 }) => {
   const existing = record.teacherReflection;
   const [receivedFromSupervision, setReceivedFromSupervision] = useState(
@@ -137,6 +148,8 @@ export const TeacherReflectionModal: React.FC<TeacherReflectionModalProps> = ({
   const [fileError, setFileError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [linkGoalId, setLinkGoalId] = useState('');
+  const [linkPhase, setLinkPhase] = useState<PdcaPhase>('C');
 
   const hasExistingFile = Boolean(
     existing?.evidenceDataUrl || (existing?.evidenceChunkCount && existing.evidenceChunkCount > 0)
@@ -189,6 +202,9 @@ export const TeacherReflectionModal: React.FC<TeacherReflectionModalProps> = ({
           removeEvidence: removeExistingEvidence && !evidenceFile,
         }
       );
+      if (linkGoalId && onLinkReflectionToGoal) {
+        await onLinkReflectionToGoal(linkGoalId, linkPhase, record);
+      }
       onClose();
     } catch (err) {
       setSubmitError(
@@ -399,6 +415,49 @@ export const TeacherReflectionModal: React.FC<TeacherReflectionModalProps> = ({
             )}
             {fileError && <p className="text-xs text-red-600">{fileError}</p>}
           </div>
+
+          {goals.length > 0 && onLinkReflectionToGoal && (
+            <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+              <div className="flex items-start gap-2">
+                <Target className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-semibold text-emerald-950">
+                    เชื่อมโยงเข้ากับเป้าหมายการพัฒนา (ไม่บังคับ)
+                  </p>
+                  <p className="text-[11px] text-emerald-800">
+                    ระบบจะเชื่อมโยงแบบอ้างอิงสดโดยไม่คัดลอกข้อความซ้ำ และไม่สร้างรายการซ้ำหากเชื่อมโยงแล้ว
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  aria-label="เลือกเป้าหมายที่ต้องการเชื่อมโยง"
+                  value={linkGoalId}
+                  onChange={(e) => setLinkGoalId(e.target.value)}
+                  className="sm:col-span-2 min-h-[38px] px-3 rounded-xl border border-emerald-200 bg-white text-xs sm:text-sm"
+                >
+                  <option value="">-- ไม่ต้องเชื่อมโยงในตอนนี้ --</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.title} ({g.subject})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="เลือกขั้น PDCA ที่เชื่อมโยง"
+                  value={linkPhase}
+                  disabled={!linkGoalId}
+                  onChange={(e) => setLinkPhase(e.target.value as PdcaPhase)}
+                  className="min-h-[38px] px-3 rounded-xl border border-emerald-200 bg-white text-xs sm:text-sm disabled:opacity-50"
+                >
+                  <option value="P">ขั้น P · วางแผน</option>
+                  <option value="D">ขั้น D · ปฏิบัติ</option>
+                  <option value="C">ขั้น C · ตรวจสอบ</option>
+                  <option value="A">ขั้น A · ปรับปรุง</option>
+                </select>
+              </div>
+            </div>
+          )}
 
           {submitError && (
             <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">

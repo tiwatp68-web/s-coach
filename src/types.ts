@@ -74,7 +74,11 @@ export type GoalLinkedSourceType =
   | 'teacher_reflection'
   | 'supervisor_feedback'
   | 'teaching_log'
-  | 'coaching_appointment';
+  | 'coaching_appointment'
+  | 'supervision_plan'
+  | 'portfolio_item'
+  | 'plc_post'
+  | 'certificate';
 
 export interface GoalSubActivity {
   id: string;
@@ -86,6 +90,7 @@ export interface GoalSubActivity {
 export interface GoalProgressEntry {
   id: string;
   dateLabel: string;
+  practiceDate?: string;
   createdAtMs?: number;
   authorUid?: string;
   authorName: string;
@@ -94,6 +99,7 @@ export interface GoalProgressEntry {
   summary: string;
   outcome?: string;
   issues?: string;
+  adjustmentFromPlan?: string;
   replyToEntryId?: string;
 }
 
@@ -103,6 +109,11 @@ export interface GoalLinkedRecordRef {
   sourceId: string;
   label: string;
   sourceDateLabel?: string;
+  sourceOwnerId?: string;
+  sourceOwnerName?: string;
+  sourceMenuLabel?: string;
+  stage?: PdcaPhase;
+  relationshipType?: string;
   linkedAt: string;
   linkedByUid?: string;
   linkedByName?: string;
@@ -147,13 +158,230 @@ export function getMilestoneFollowUpStatus(m: GrowthMilestone): SupervisorFollow
   return m.supervisorFollowUpStatus || 'ยังไม่ได้ให้ข้อเสนอแนะ';
 }
 
+export const EVIDENCE_PLAN_OPTIONS = [
+  'ผลการประเมินผู้เรียน',
+  'ผลงานหรือชิ้นงานนักเรียน',
+  'แผนการจัดการเรียนรู้',
+  'ผลการสังเกตชั้นเรียน',
+  'บันทึกสะท้อนคิด',
+  'เครื่องมือวัดและประเมินผล',
+] as const;
+
+export const ACT_DIRECTION_OPTIONS = [
+  'รักษาแนวทางเดิมที่ได้ผลดี',
+  'ปรับปรุงบางส่วน',
+  'เปลี่ยนแนวทางการพัฒนา',
+  'ดำเนินการพัฒนาต่อเนื่อง',
+  'ต่อยอดไปสู่เป้าหมายหรือประเด็นใหม่',
+] as const;
+
+export type ActDirectionOption = (typeof ACT_DIRECTION_OPTIONS)[number];
+
+export const ACT_SUSTAINABILITY_OPTIONS = [
+  'ครูนำแนวทางไปใช้กับบทเรียนอื่น',
+  'ครูสามารถนำความรู้ไปใช้ได้อย่างต่อเนื่อง',
+  'ผู้เรียนมีพัฒนาการต่อเนื่อง',
+  'ครูมีการแลกเปลี่ยนเรียนรู้กับเพื่อนครู',
+  'มีการขยายผลไปยังห้องเรียนหรือบริบทอื่น',
+] as const;
+
+export const INDICATOR_EVALUATION_STATUS_OPTIONS = [
+  'บรรลุตามเกณฑ์',
+  'บรรลุบางส่วน',
+  'ยังไม่บรรลุ',
+  'ยังไม่มีข้อมูลเพียงพอ',
+] as const;
+
+export type IndicatorEvaluationStatus = (typeof INDICATOR_EVALUATION_STATUS_OPTIONS)[number];
+
+export const PROCESS_SUCCESS_STATUS_OPTIONS = [
+  'ยังไม่เริ่ม',
+  'กำลังดำเนินการ',
+  'ดำเนินการครบ',
+  'ต้องปรับปรุงหรือดำเนินการต่อ',
+] as const;
+
+export type ProcessSuccessStatus = (typeof PROCESS_SUCCESS_STATUS_OPTIONS)[number];
+
+export const OUTCOME_SUCCESS_STATUS_OPTIONS = [
+  'ยังไม่บรรลุ',
+  'บรรลุบางส่วน',
+  'บรรลุตามเป้าหมาย',
+  'ยังไม่มีข้อมูลเพียงพอ',
+] as const;
+
+export type OutcomeSuccessStatus = (typeof OUTCOME_SUCCESS_STATUS_OPTIONS)[number];
+
+export const IMPACT_SUCCESS_STATUS_OPTIONS = [
+  'ยังไม่ติดตาม',
+  'เริ่มเห็นผล',
+  'เกิดผลต่อเนื่อง',
+  'ขยายผลได้',
+  'ยังไม่มีข้อมูลเพียงพอ',
+] as const;
+
+export type ImpactSuccessStatus = (typeof IMPACT_SUCCESS_STATUS_OPTIONS)[number];
+
+export const OVERALL_GOAL_STATUS_OPTIONS = [
+  'อยู่ระหว่างดำเนินการ',
+  'บรรลุเป้าหมาย',
+  'บรรลุเป้าหมายบางส่วน',
+  'ยังไม่บรรลุเป้าหมาย',
+  'รอติดตามผลระยะยาว',
+] as const;
+
+export type OverallGoalStatus = (typeof OVERALL_GOAL_STATUS_OPTIONS)[number];
+
+export interface GoalBaseline {
+  currentState?: string;
+  problems?: string;
+  developmentNeeds?: string;
+  supportingData?: string;
+  updatedAt?: string;
+}
+
+export interface GoalTarget {
+  expectedOutcome?: string;
+  teacherGoal?: string;
+  studentGoal?: string;
+  timeline?: string;
+  updatedAt?: string;
+}
+
+export interface GoalIndicator {
+  id: string;
+  name: string;
+  baselineValue?: string;
+  targetValue?: string;
+  method?: string;
+  evidenceSource?: string;
+}
+
+export interface GoalPlanSupervisorReview {
+  goalClarity?: string;
+  indicatorSuitability?: string;
+  activityAlignment?: string;
+  assessmentSuitability?: string;
+  note?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  updatedAt?: string;
+}
+
+export interface GoalIndicatorEvaluation {
+  indicatorId: string;
+  actualResult?: string;
+  evidenceNote?: string;
+  evaluationDate?: string;
+  evaluatorName?: string;
+  evaluatorRole?: 'teacher' | 'supervisor' | 'admin';
+  findings?: string;
+  status: IndicatorEvaluationStatus;
+}
+
+export interface GoalCheckReflection {
+  whatWorked?: string;
+  studentChange?: string;
+  issues?: string;
+  needsImprovement?: string;
+  updatedAt?: string;
+}
+
+export interface GoalCheckSupervisorReview {
+  observationSummary?: string;
+  strengths?: string;
+  growthAreas?: string;
+  feedback?: string;
+  jointFindings?: string;
+  reviewedByUid?: string;
+  reviewedByName?: string;
+  updatedAt?: string;
+}
+
+export interface GoalCheckSummary {
+  processOnPlan?: string;
+  teacherResult?: string;
+  studentResult?: string;
+  nextActFocus?: string;
+}
+
+export interface GoalActPlan {
+  direction?: ActDirectionOption | '';
+  reason?: string;
+  sustainabilityItems?: string[];
+  nextFollowUpDate?: string;
+  followUpScope?: string;
+  followUpStatus?: 'รอติดตาม' | 'กำลังติดตาม' | 'ติดตามแล้ว';
+  updatedAt?: string;
+}
+
+export interface GoalSuccessAssessment {
+  process: ProcessSuccessStatus;
+  outcome: OutcomeSuccessStatus;
+  impact: ImpactSuccessStatus;
+  overall: OverallGoalStatus;
+  rationale?: string;
+  updatedAt?: string;
+  updatedByName?: string;
+}
+
+export interface GoalPdcaCycleSnapshot {
+  cycleNumber: number;
+  closedAt: string;
+  closedByName?: string;
+  baseline?: GoalBaseline;
+  target?: GoalTarget;
+  indicators?: GoalIndicator[];
+  evidencePlan?: string[];
+  indicatorEvaluations?: GoalIndicatorEvaluation[];
+  checkReflection?: GoalCheckReflection;
+  checkSupervisorReview?: GoalCheckSupervisorReview;
+  checkSummary?: GoalCheckSummary;
+  actPlan?: GoalActPlan;
+  successAssessment?: GoalSuccessAssessment;
+  milestonesSummary?: Array<{
+    phase?: PdcaPhase;
+    label: string;
+    workStatus: MilestoneWorkStatus;
+    supervisorFollowUpStatus: SupervisorFollowUpStatus;
+    entriesCount: number;
+    linkedCount: number;
+    evidenceCount: number;
+  }>;
+}
+
+export function computeSuggestedProcessStatus(goal: GrowthGoal): ProcessSuccessStatus {
+  if (!goal.milestones || goal.milestones.length === 0) return 'ยังไม่เริ่ม';
+  const statuses = goal.milestones.map((m) => getMilestoneWorkStatus(m));
+  if (statuses.every((s) => s === 'ยังไม่เริ่ม')) return 'ยังไม่เริ่ม';
+  if (statuses.some((s) => s === 'ปรับปรุง/ดำเนินการต่อ')) return 'ต้องปรับปรุงหรือดำเนินการต่อ';
+  if (statuses.every((s) => s === 'ดำเนินการแล้ว')) return 'ดำเนินการครบ';
+  return 'กำลังดำเนินการ';
+}
+
+export function computeSuggestedOutcomeStatus(goal: GrowthGoal): OutcomeSuccessStatus {
+  const evals = goal.indicatorEvaluations || [];
+  const meaningful = evals.filter(
+    (ev) => ev.status !== 'ยังไม่มีข้อมูลเพียงพอ' || Boolean(ev.actualResult?.trim())
+  );
+  if (meaningful.length === 0) return 'ยังไม่มีข้อมูลเพียงพอ';
+  const allMet = meaningful.every((ev) => ev.status === 'บรรลุตามเกณฑ์');
+  const anyMet = meaningful.some((ev) => ev.status === 'บรรลุตามเกณฑ์');
+  const anyPartial = meaningful.some((ev) => ev.status === 'บรรลุบางส่วน');
+  const allUnmet = meaningful.every((ev) => ev.status === 'ยังไม่บรรลุ');
+  if (allMet && meaningful.length >= (goal.indicators?.length || 1)) return 'บรรลุตามเป้าหมาย';
+  if (anyMet || anyPartial) return 'บรรลุบางส่วน';
+  if (allUnmet) return 'ยังไม่บรรลุ';
+  return 'ยังไม่มีข้อมูลเพียงพอ';
+}
+
 export function createDefaultPdcaMilestones(seed = Date.now()): GrowthMilestone[] {
   return [
     {
       id: `m-p-${seed}-1`,
       phase: 'P',
       label: 'ก้าวที่ 1 (P) การวางแผนและกำหนดแนวทางการพัฒนา',
-      detail: 'วิเคราะห์สภาพปัญหาและความต้องการของผู้เรียน กำหนดแนวทาง สื่อ และแผนการจัดการเรียนรู้ร่วมกัน',
+      detail: 'ระบุสภาพปัจจุบัน ปัญหา เป้าหมายที่คาดหวัง ตัวชี้วัด และวิธีตรวจสอบความสำเร็จร่วมกัน',
       completed: false,
       workStatus: 'ยังไม่เริ่ม',
       supervisorFollowUpStatus: 'ยังไม่ได้ให้ข้อเสนอแนะ',
@@ -166,7 +394,31 @@ export function createDefaultPdcaMilestones(seed = Date.now()): GrowthMilestone[
         },
         {
           id: `sa-p-${seed}-2`,
-          label: 'ออกแบบแผนการสอน / กิจกรรมการเรียนรู้ / เครื่องมือวัดผล',
+          label: 'วิเคราะห์สภาพปัญหาและความต้องการจำเป็น',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-p-${seed}-3`,
+          label: 'กำหนดเป้าหมายและผลลัพธ์ที่คาดหวัง',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-p-${seed}-4`,
+          label: 'ออกแบบแผนการจัดการเรียนรู้ กิจกรรมการเรียนรู้ หรือแนวทางพัฒนา',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-p-${seed}-5`,
+          label: 'กำหนดวิธีการวัดและประเมินผล',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-p-${seed}-6`,
+          label: 'กำหนดระยะเวลาและแนวทางดำเนินงาน',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
@@ -179,20 +431,38 @@ export function createDefaultPdcaMilestones(seed = Date.now()): GrowthMilestone[
       id: `m-d-${seed}-2`,
       phase: 'D',
       label: 'ก้าวที่ 2 (D) การลงมือปฏิบัติและดำเนินการพัฒนา',
-      detail: 'นำแผนและนวัตกรรมไปใช้จริงในห้องเรียน เก็บข้อมูลระหว่างสอน และประสานการนิเทศกัลยาณมิตร',
+      detail: 'นำแผนจากขั้น P ไปปฏิบัติจริง ติดตามความก้าวหน้าและเชื่อมโยงหลักฐานจากการทำงานจริง',
       completed: false,
       workStatus: 'ยังไม่เริ่ม',
       supervisorFollowUpStatus: 'ยังไม่ได้ให้ข้อเสนอแนะ',
       subActivities: [
         {
           id: `sa-d-${seed}-1`,
-          label: 'จัดกิจกรรมการเรียนรู้ตามแผนที่ออกแบบไว้ในห้องเรียนจริง',
+          label: 'เตรียมแผนการจัดการเรียนรู้ สื่อ และเครื่องมือ',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
         {
           id: `sa-d-${seed}-2`,
-          label: 'บันทึกการสังเกตพฤติกรรมผู้เรียนและเก็บหลักฐานชิ้นงาน',
+          label: 'ดำเนินกิจกรรมการเรียนรู้ตามแนวทางที่วางไว้',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-d-${seed}-3`,
+          label: 'ทดลองใช้วิธีการหรือเทคนิคที่ต้องการพัฒนา',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-d-${seed}-4`,
+          label: 'เก็บรวบรวมข้อมูลจากการปฏิบัติจริง',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-d-${seed}-5`,
+          label: 'ปรับปรุงแนวทางระหว่างดำเนินการเมื่อพบปัญหา',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
@@ -205,20 +475,38 @@ export function createDefaultPdcaMilestones(seed = Date.now()): GrowthMilestone[
       id: `m-c-${seed}-3`,
       phase: 'C',
       label: 'ก้าวที่ 3 (C) การตรวจสอบ ประเมินผล และสะท้อนคิด',
-      detail: 'ตรวจสอบผลลัพธ์ผู้เรียน สะท้อนคิดหลังสอน และทบทวนร่วมกับข้อเสนอแนะจากศึกษานิเทศก์',
+      detail: 'ตรวจสอบผลการดำเนินงานเทียบกับ Baseline ตัวชี้วัด และสะท้อนคิดร่วมกับศึกษานิเทศก์',
       completed: false,
       workStatus: 'ยังไม่เริ่ม',
       supervisorFollowUpStatus: 'ยังไม่ได้ให้ข้อเสนอแนะ',
       subActivities: [
         {
           id: `sa-c-${seed}-1`,
-          label: 'สรุปผลการประเมินผู้เรียนเปรียบเทียบกับเป้าหมายที่ตั้งไว้',
+          label: 'ตรวจสอบผลการดำเนินงานเทียบกับแผน',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
         {
           id: `sa-c-${seed}-2`,
-          label: 'บันทึกสะท้อนคิดและแลกเปลี่ยนเรียนรู้หลังรับการนิเทศ',
+          label: 'วิเคราะห์ผลการจัดการเรียนรู้และข้อมูลผู้เรียน',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-c-${seed}-3`,
+          label: 'ประเมินผลตามตัวชี้วัดและเกณฑ์ความสำเร็จ',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-c-${seed}-4`,
+          label: 'สังเกตชั้นเรียนหรือติดตามการปฏิบัติเมื่อจำเป็น',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-c-${seed}-5`,
+          label: 'สะท้อนคิดและวิเคราะห์สิ่งที่ได้ผลและสิ่งที่ต้องพัฒนา',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
@@ -231,20 +519,44 @@ export function createDefaultPdcaMilestones(seed = Date.now()): GrowthMilestone[
       id: `m-a-${seed}-4`,
       phase: 'A',
       label: 'ก้าวที่ 4 (A) การปรับปรุง พัฒนา และต่อยอดผลการดำเนินงาน',
-      detail: 'นำผลสะท้อนคิดมาปรับปรุงแผนการสอน จัดทำแนวปฏิบัติที่ดี และขยายผลในชุมชน PLC',
+      detail: 'นำผลจากขั้น C มาปรับปรุง รักษาแนวทางที่ได้ผล ขยายผลผ่าน PLC และวางแผนติดตามต่อเนื่อง',
       completed: false,
       workStatus: 'ยังไม่เริ่ม',
       supervisorFollowUpStatus: 'ยังไม่ได้ให้ข้อเสนอแนะ',
       subActivities: [
         {
           id: `sa-a-${seed}-1`,
-          label: 'ปรับปรุงแผนการสอนหรือสื่อการเรียนรู้จากปัญหาที่พบ',
+          label: 'วิเคราะห์ผลการประเมินและสาเหตุของปัญหา',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
         {
           id: `sa-a-${seed}-2`,
-          label: 'สรุปบทเรียน / Best Practice เพื่อต่อยอดหรือแบ่งปันใน PLC',
+          label: 'ปรับปรุงแผนหรือแนวทางการจัดการเรียนรู้',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-a-${seed}-3`,
+          label: 'ทดลองใช้แนวทางที่ปรับปรุงแล้ว',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-a-${seed}-4`,
+          label: 'รักษาแนวทางที่ประสบผลสำเร็จ',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-a-${seed}-5`,
+          label: 'ต่อยอดแนวทางไปสู่บทเรียนหรือบริบทอื่น',
+          completed: false,
+          workStatus: 'ยังไม่เริ่ม',
+        },
+        {
+          id: `sa-a-${seed}-6`,
+          label: 'แลกเปลี่ยนเรียนรู้และขยายผลผ่าน PLC ตามความเหมาะสม',
           completed: false,
           workStatus: 'ยังไม่เริ่ม',
         },
@@ -270,6 +582,19 @@ export interface GrowthGoal {
   subject: string;
   coCreatedWith: string;
   milestones: GrowthMilestone[];
+  baseline?: GoalBaseline;
+  target?: GoalTarget;
+  indicators?: GoalIndicator[];
+  evidencePlan?: string[];
+  planSupervisorReview?: GoalPlanSupervisorReview;
+  indicatorEvaluations?: GoalIndicatorEvaluation[];
+  checkReflection?: GoalCheckReflection;
+  checkSupervisorReview?: GoalCheckSupervisorReview;
+  checkSummary?: GoalCheckSummary;
+  actPlan?: GoalActPlan;
+  successAssessment?: GoalSuccessAssessment;
+  cycleNumber?: number;
+  cycleHistory?: GoalPdcaCycleSnapshot[];
   goalConfirmation?: 'รอ ศน. ยืนยัน' | 'ยืนยันแล้ว' | 'ปฏิเสธ';
   confirmedByUid?: string;
   confirmedByName?: string;

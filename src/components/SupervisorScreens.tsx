@@ -33,6 +33,8 @@ import {
   ScoachState,
   SupervisionPlan,
   CoachingRecord,
+  GrowthGoal,
+  PdcaPhase,
   SupervisorDirectoryEntry,
   TeacherDirectoryEntry,
   CoachingAttachmentSlot,
@@ -641,6 +643,11 @@ export const CoachingRecordScreen: React.FC<{
     >,
     options?: { chunkedFile?: File; removeEvidence?: boolean }
   ) => Promise<void>;
+  onLinkReflectionToGoal?: (
+    goalId: string,
+    phase: PdcaPhase,
+    record: CoachingRecord
+  ) => Promise<void>;
   onSaveSupervisionResult?: (
     recordId: string,
     result: Omit<SupervisorResultRecord, 'submittedByUid' | 'submittedByName' | 'updatedAt'>,
@@ -672,6 +679,7 @@ export const CoachingRecordScreen: React.FC<{
   onLoadCoachingAttachment,
   onLoadCoachingSlotAttachment,
   onSaveTeacherReflection,
+  onLinkReflectionToGoal,
   onSaveSupervisionResult,
   onUpdateFollowUp,
 }) => {
@@ -2523,8 +2531,10 @@ export const CoachingRecordScreen: React.FC<{
           return (
             <TeacherReflectionModal
               record={targetRec}
+              goals={state.goals}
               onClose={() => setReflectionModalRecordId(null)}
               onSave={onSaveTeacherReflection}
+              onLinkReflectionToGoal={onLinkReflectionToGoal}
             />
           );
         })()}

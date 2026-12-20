@@ -1,12 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardList,
   Download,
   ExternalLink,
+  FileArchive,
+  FileAudio,
+  FileImage,
   FileText,
+  FileVideo,
+  Filter,
   ImagePlus,
   Link2,
   Loader2,
@@ -16,6 +23,7 @@ import {
   Pencil,
   Plus,
   Reply,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -24,7 +32,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CoachingRecord,
   createDefaultPdcaMilestones,
   getMilestoneFollowUpStatus,
   getMilestoneWorkStatus,
@@ -40,12 +47,13 @@ import {
   MilestoneWorkStatus,
   PdcaPhase,
   ScoachState,
+  ScreenId,
   SUPERVISOR_FOLLOW_UP_STATUS_OPTIONS,
   SupervisorFollowUpStatus,
-  TeachingLog,
 } from '../types';
-import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
+import { MAX_GOAL_EVIDENCE_FILE_BYTES } from '../firebase';
 import { processImageForPdpa } from '../utils/pdpaImage';
+import { ActPhasePanel, CheckPhasePanel, PlanPhasePanel } from './GoalPdcaSections';
 
 interface GoalPdcaDossierProps {
   goal: GrowthGoal;
@@ -54,6 +62,12 @@ interface GoalPdcaDossierProps {
   currentUserName?: string;
   isAdminUser?: boolean;
   isAssignedSupervisor: boolean;
+  onSaveGoalFields?: (
+    updates: Partial<Omit<GrowthGoal, 'id'>>,
+    logAction?: string
+  ) => Promise<void>;
+  onStartNewCycle?: () => Promise<void>;
+  onNavigate?: (screen: ScreenId) => void;
   onMutateMilestones: (
     goalId: string,
     updater: (currentMilestones: GrowthMilestone[]) => GrowthMilestone[],
@@ -152,32 +166,70 @@ const ENTRY_TYPE_META: Record<
 
 const LINKED_SOURCE_META: Record<
   GoalLinkedSourceType,
-  { label: string; short: string; color: string }
+  { label: string; short: string; color: string; menuLabel: string; targetScreen: ScreenId }
 > = {
   supervision_result: {
     label: 'บันทึกผลการนิเทศ',
     short: 'ผลการนิเทศ',
     color: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    menuLabel: 'นัดหมายและไทม์ไลน์นิเทศ',
+    targetScreen: 'coaching_record',
   },
   teacher_reflection: {
     label: 'บันทึกสะท้อนคิดของครู',
     short: 'สะท้อนคิดครู',
     color: 'bg-teal-50 text-teal-700 border-teal-200',
+    menuLabel: 'นัดหมายและไทม์ไลน์นิเทศ',
+    targetScreen: 'coaching_record',
   },
   supervisor_feedback: {
     label: 'ข้อเสนอแนะจากศึกษานิเทศก์',
     short: 'ข้อเสนอแนะ ศน.',
     color: 'bg-sky-50 text-sky-700 border-sky-200',
+    menuLabel: 'นัดหมายและไทม์ไลน์นิเทศ',
+    targetScreen: 'coaching_record',
   },
   teaching_log: {
     label: 'ผลการประเมินผู้เรียน / บันทึกการสอน',
-    short: 'ผลผู้เรียน',
+    short: 'บันทึกการสอน',
     color: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    menuLabel: 'บันทึกการสอนและสะท้อนคิด',
+    targetScreen: 'teaching_log',
   },
   coaching_appointment: {
     label: 'การนัดหมาย Coaching',
     short: 'นัด Coaching',
     color: 'bg-amber-50 text-amber-800 border-amber-200',
+    menuLabel: 'นัดหมายและไทม์ไลน์นิเทศ',
+    targetScreen: 'coaching_record',
+  },
+  supervision_plan: {
+    label: 'แผนการนิเทศ',
+    short: 'แผนนิเทศ',
+    color: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+    menuLabel: 'แผนการนิเทศเชิงรุก',
+    targetScreen: 'supervision_plan',
+  },
+  portfolio_item: {
+    label: 'แฟ้มผลงาน / แผนการสอน / สื่อ',
+    short: 'แฟ้มผลงาน',
+    color: 'bg-violet-50 text-violet-700 border-violet-200',
+    menuLabel: 'แฟ้มผลงานและรางวัลของฉัน',
+    targetScreen: 'passport',
+  },
+  plc_post: {
+    label: 'การแลกเปลี่ยนเรียนรู้ PLC',
+    short: 'PLC',
+    color: 'bg-rose-50 text-rose-700 border-rose-200',
+    menuLabel: 'ชุมชนแห่งการเรียนรู้ (PLC)',
+    targetScreen: 'plc',
+  },
+  certificate: {
+    label: 'เกียรติบัตร / การอบรมพัฒนา',
+    short: 'เกียรติบัตร',
+    color: 'bg-orange-50 text-orange-800 border-orange-200',
+    menuLabel: 'แฟ้มผลงานและรางวัลของฉัน',
+    targetScreen: 'passport',
   },
 };
 
@@ -187,6 +239,10 @@ const LINKED_CATEGORY_ORDER: GoalLinkedSourceType[] = [
   'supervisor_feedback',
   'teaching_log',
   'coaching_appointment',
+  'supervision_plan',
+  'portfolio_item',
+  'plc_post',
+  'certificate',
 ];
 
 function nowThaiLabel(): string {
@@ -237,21 +293,26 @@ interface ResolvedLiveLink {
   title: string;
   dateLabel?: string;
   statusLabel?: string;
+  recorderName?: string;
+  menuLabel: string;
+  targetScreen: ScreenId;
   highlights: Array<{ label: string; value: string }>;
 }
 
-function resolveLinkedRecord(
-  ref: GoalLinkedRecordRef,
-  coachingRecords: CoachingRecord[],
-  teachingLogs: TeachingLog[]
-): ResolvedLiveLink {
+function resolveLinkedRecord(ref: GoalLinkedRecordRef, state: ScoachState): ResolvedLiveLink {
+  const meta = LINKED_SOURCE_META[ref.sourceType] || LINKED_SOURCE_META.coaching_appointment;
+  const baseMenu = ref.sourceMenuLabel || meta.menuLabel;
+
   if (ref.sourceType === 'teaching_log') {
-    const log = teachingLogs.find((l) => l.id === ref.sourceId);
+    const log = state.teachingLogs.find((l) => l.id === ref.sourceId);
     if (!log) {
       return {
         accessible: false,
         title: ref.label,
         dateLabel: ref.sourceDateLabel,
+        recorderName: ref.sourceOwnerName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
         highlights: [],
       };
     }
@@ -264,16 +325,140 @@ function resolveLinkedRecord(
       title: `${log.subject} (${log.grade}) — ${log.topic}`,
       dateLabel: log.date,
       statusLabel: log.method,
+      recorderName: ref.sourceOwnerName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
       highlights,
     };
   }
 
-  const cr = coachingRecords.find((r) => r.id === ref.sourceId);
+  if (ref.sourceType === 'supervision_plan') {
+    const plan = state.supervisionPlans.find((p) => p.id === ref.sourceId);
+    if (!plan) {
+      return {
+        accessible: false,
+        title: ref.label,
+        dateLabel: ref.sourceDateLabel,
+        recorderName: ref.sourceOwnerName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
+        highlights: [],
+      };
+    }
+    const highlights: Array<{ label: string; value: string }> = [];
+    if (plan.sharedGoal) highlights.push({ label: 'เป้าหมายร่วม', value: plan.sharedGoal });
+    if (plan.needIdentified) highlights.push({ label: 'ความต้องการพัฒนา', value: plan.needIdentified });
+    if (plan.methods?.length) highlights.push({ label: 'วิธีการนิเทศ', value: plan.methods.join(', ') });
+    if (plan.tools) highlights.push({ label: 'เครื่องมือ', value: plan.tools });
+    return {
+      accessible: true,
+      title: plan.title,
+      dateLabel: plan.period,
+      statusLabel: plan.status,
+      recorderName: ref.sourceOwnerName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
+      highlights,
+    };
+  }
+
+  if (ref.sourceType === 'portfolio_item') {
+    const item = state.portfolioItems.find((p) => p.id === ref.sourceId);
+    if (!item) {
+      return {
+        accessible: false,
+        title: ref.label,
+        dateLabel: ref.sourceDateLabel,
+        recorderName: ref.sourceOwnerName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
+        highlights: [],
+      };
+    }
+    const highlights: Array<{ label: string; value: string }> = [];
+    if (item.note) highlights.push({ label: 'รายละเอียดผลงาน', value: item.note });
+    if (item.attachmentFileName) highlights.push({ label: 'ไฟล์แนบ', value: item.attachmentFileName });
+    return {
+      accessible: true,
+      title: item.title,
+      dateLabel: item.date,
+      statusLabel: item.category,
+      recorderName: ref.sourceOwnerName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
+      highlights,
+    };
+  }
+
+  if (ref.sourceType === 'plc_post') {
+    const post = state.plcPosts.find((p) => p.id === ref.sourceId);
+    if (!post) {
+      return {
+        accessible: false,
+        title: ref.label,
+        dateLabel: ref.sourceDateLabel,
+        recorderName: ref.sourceOwnerName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
+        highlights: [],
+      };
+    }
+    const highlights: Array<{ label: string; value: string }> = [];
+    if (post.summary) highlights.push({ label: 'สาระสำคัญที่แลกเปลี่ยน', value: post.summary });
+    highlights.push({
+      label: 'การมีส่วนร่วมในชุมชน',
+      value: `ถูกใจ ${post.likes} · ความคิดเห็น ${post.comments.length}`,
+    });
+    return {
+      accessible: true,
+      title: post.title,
+      dateLabel: post.createdAt,
+      statusLabel: `${post.category} · ${post.group}`,
+      recorderName: post.author,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
+      highlights,
+    };
+  }
+
+  if (ref.sourceType === 'certificate') {
+    const cert = state.certificates.find((c) => c.id === ref.sourceId);
+    if (!cert) {
+      return {
+        accessible: false,
+        title: ref.label,
+        dateLabel: ref.sourceDateLabel,
+        recorderName: ref.sourceOwnerName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
+        highlights: [],
+      };
+    }
+    const highlights: Array<{ label: string; value: string }> = [];
+    if (cert.issuer) highlights.push({ label: 'หน่วยงานผู้ออก', value: cert.issuer });
+    if (cert.hours) highlights.push({ label: 'จำนวนชั่วโมงอบรม', value: `${cert.hours} ชั่วโมง` });
+    if (cert.description) highlights.push({ label: 'รายละเอียด', value: cert.description });
+    return {
+      accessible: true,
+      title: cert.title,
+      dateLabel: cert.date,
+      statusLabel: cert.source === 'system' ? 'ออกจากระบบ' : 'บันทึกภายนอก',
+      recorderName: cert.issuer,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
+      highlights,
+    };
+  }
+
+  const cr = state.coachingRecords.find((r) => r.id === ref.sourceId);
   if (!cr) {
     return {
       accessible: false,
       title: ref.label,
       dateLabel: ref.sourceDateLabel,
+      recorderName: ref.sourceOwnerName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
       highlights: [],
     };
   }
@@ -285,6 +470,9 @@ function resolveLinkedRecord(
         accessible: false,
         title: ref.label,
         dateLabel: cr.date,
+        recorderName: cr.supervisorName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
         highlights: [],
       };
     }
@@ -297,7 +485,10 @@ function resolveLinkedRecord(
       accessible: true,
       title: `ผลการนิเทศ: ${sr.supervisionTopicCovered || cr.topic}`,
       dateLabel: sr.updatedAt || cr.date,
-      statusLabel: cr.supervisorName ? `โดย ${cr.supervisorName}` : undefined,
+      statusLabel: cr.status,
+      recorderName: sr.submittedByName || cr.supervisorName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
       highlights,
     };
   }
@@ -309,6 +500,9 @@ function resolveLinkedRecord(
         accessible: false,
         title: ref.label,
         dateLabel: cr.date,
+        recorderName: cr.teacherName,
+        menuLabel: baseMenu,
+        targetScreen: meta.targetScreen,
         highlights: [],
       };
     }
@@ -321,7 +515,10 @@ function resolveLinkedRecord(
       accessible: true,
       title: `สะท้อนคิดหลังนิเทศ: ${cr.topic}`,
       dateLabel: tr.updatedAt || cr.date,
-      statusLabel: cr.teacherName ? `โดย ${cr.teacherName}` : undefined,
+      statusLabel: cr.status,
+      recorderName: tr.submittedByName || cr.teacherName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
       highlights,
     };
   }
@@ -337,7 +534,10 @@ function resolveLinkedRecord(
       accessible: true,
       title: `ข้อเสนอแนะจาก ศน.: ${cr.topic}`,
       dateLabel: cr.supervisionResult?.updatedAt || cr.date,
-      statusLabel: cr.supervisorName ? `ศน. ${cr.supervisorName}` : undefined,
+      statusLabel: cr.status,
+      recorderName: cr.supervisionResult?.submittedByName || cr.supervisorName,
+      menuLabel: baseMenu,
+      targetScreen: meta.targetScreen,
       highlights,
     };
   }
@@ -352,6 +552,9 @@ function resolveLinkedRecord(
     title: `นัดหมาย Coaching: ${cr.topic}`,
     dateLabel: cr.date,
     statusLabel: `${cr.status}${cr.appointmentConfirmation ? ` · ${cr.appointmentConfirmation}` : ''}`,
+    recorderName: cr.supervisorName,
+    menuLabel: baseMenu,
+    targetScreen: meta.targetScreen,
     highlights,
   };
 }
@@ -362,7 +565,20 @@ interface LinkableCandidate {
   sourceId: string;
   label: string;
   subtitle: string;
+  snippet?: string;
   sourceDateLabel?: string;
+  sourceOwnerName?: string;
+  sourceMenuLabel: string;
+  searchBlob: string;
+}
+
+function extractGoalKeywords(goal: GrowthGoal): string[] {
+  const raw = `${goal.title} ${goal.subject} ${goal.subjectGroup || ''}`.toLowerCase();
+  const parts = raw
+    .split(/[\s,/()·\-–—]+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 2);
+  return Array.from(new Set(parts));
 }
 
 export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
@@ -372,6 +588,9 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
   currentUserName,
   isAdminUser = false,
   isAssignedSupervisor,
+  onSaveGoalFields,
+  onStartNewCycle,
+  onNavigate,
   onMutateMilestones,
   onUploadEvidence,
   onLoadEvidenceBlobUrl,
@@ -418,9 +637,11 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
   const [entryType, setEntryType] = useState<GoalProgressEntryType>(
     roleTag === 'supervisor' ? 'supervisor_feedback' : 'activity'
   );
+  const [entryPracticeDate, setEntryPracticeDate] = useState('');
   const [entrySummary, setEntrySummary] = useState('');
   const [entryOutcome, setEntryOutcome] = useState('');
   const [entryIssues, setEntryIssues] = useState('');
+  const [entryAdjustment, setEntryAdjustment] = useState('');
   const [replyToEntry, setReplyToEntry] = useState<GoalProgressEntry | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
@@ -429,12 +650,16 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
   // Live link picker modal
   const [linkModalMilestoneId, setLinkModalMilestoneId] = useState<string | null>(null);
   const [linkCategoryTab, setLinkCategoryTab] = useState<GoalLinkedSourceType | 'all'>('all');
+  const [linkSearch, setLinkSearch] = useState('');
+  const [linkRelevantOnly, setLinkRelevantOnly] = useState(false);
   const [selectedLinkKeys, setSelectedLinkKeys] = useState<Set<string>>(new Set());
   const [expandedLiveLinkKeys, setExpandedLiveLinkKeys] = useState<Set<string>>(new Set());
 
   // Evidence upload / link state
   const [uploadingMilestoneId, setUploadingMilestoneId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadStatusText, setUploadStatusText] = useState<string>('');
+  const [dragOverMilestoneId, setDragOverMilestoneId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<Record<string, string>>({});
   const [showLinkFormFor, setShowLinkFormFor] = useState<string | null>(null);
   const [evLinkTitle, setEvLinkTitle] = useState('');
@@ -489,38 +714,63 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
     return phases.has('P') && phases.has('D') && phases.has('C') && phases.has('A');
   }, [goal.milestones]);
 
-  // Candidates available for explicit linking from viewer's authorized state
+  // Candidates available for explicit linking from viewer's authorized state (all 9 modules)
   const linkCandidates = useMemo<LinkableCandidate[]>(() => {
     const list: LinkableCandidate[] = [];
     for (const cr of state.coachingRecords) {
       if (cr.supervisionResult) {
+        const title = `ผลการนิเทศ: ${cr.supervisionResult.supervisionTopicCovered || cr.topic}`;
+        const snippet =
+          cr.supervisionResult.classroomObservation ||
+          cr.supervisionResult.teacherStrengths ||
+          cr.supervisionResult.sharedDevelopmentPlan;
         list.push({
           key: `supervision_result::${cr.id}`,
           sourceType: 'supervision_result',
           sourceId: cr.id,
-          label: `ผลการนิเทศ: ${cr.supervisionResult.supervisionTopicCovered || cr.topic}`,
+          label: title,
           subtitle: `ศน. ${cr.supervisorName} · ${cr.supervisionResult.updatedAt || cr.date}`,
+          snippet: snippet?.slice(0, 120),
           sourceDateLabel: cr.supervisionResult.updatedAt || cr.date,
+          sourceOwnerName: cr.supervisionResult.submittedByName || cr.supervisorName,
+          sourceMenuLabel: LINKED_SOURCE_META.supervision_result.menuLabel,
+          searchBlob: `${title} ${cr.topic} ${cr.supervisorName} ${cr.teacherName} ${cr.subjectGroup || ''} ${snippet || ''}`.toLowerCase(),
         });
       }
       if (cr.teacherReflection) {
+        const title = `สะท้อนคิดหลังนิเทศ: ${cr.topic}`;
+        const snippet =
+          cr.teacherReflection.learnedFromCoaching ||
+          cr.teacherReflection.plannedImprovements ||
+          cr.teacherReflection.receivedFromSupervision;
         list.push({
           key: `teacher_reflection::${cr.id}`,
           sourceType: 'teacher_reflection',
           sourceId: cr.id,
-          label: `สะท้อนคิดหลังนิเทศ: ${cr.topic}`,
+          label: title,
           subtitle: `ครู ${cr.teacherName} · ${cr.teacherReflection.updatedAt || cr.date}`,
+          snippet: snippet?.slice(0, 120),
           sourceDateLabel: cr.teacherReflection.updatedAt || cr.date,
+          sourceOwnerName: cr.teacherReflection.submittedByName || cr.teacherName,
+          sourceMenuLabel: LINKED_SOURCE_META.teacher_reflection.menuLabel,
+          searchBlob: `${title} ${cr.topic} ${cr.teacherName} ${cr.subjectGroup || ''} ${snippet || ''}`.toLowerCase(),
         });
       }
       if (cr.supervisionResult?.coachingSuggestions || cr.sharedAgreement || cr.encouragementNote) {
+        const title = `ข้อเสนอแนะจาก ศน.: ${cr.topic}`;
+        const snippet =
+          cr.supervisionResult?.coachingSuggestions || cr.sharedAgreement || cr.encouragementNote;
         list.push({
           key: `supervisor_feedback::${cr.id}`,
           sourceType: 'supervisor_feedback',
           sourceId: cr.id,
-          label: `ข้อเสนอแนะจาก ศน.: ${cr.topic}`,
+          label: title,
           subtitle: `ศน. ${cr.supervisorName} · ${cr.supervisionResult?.updatedAt || cr.date}`,
+          snippet: snippet?.slice(0, 120),
           sourceDateLabel: cr.supervisionResult?.updatedAt || cr.date,
+          sourceOwnerName: cr.supervisionResult?.submittedByName || cr.supervisorName,
+          sourceMenuLabel: LINKED_SOURCE_META.supervisor_feedback.menuLabel,
+          searchBlob: `${title} ${cr.topic} ${cr.supervisorName} ${snippet || ''}`.toLowerCase(),
         });
       }
       list.push({
@@ -529,21 +779,108 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
         sourceId: cr.id,
         label: `นัดหมาย Coaching: ${cr.topic}`,
         subtitle: `${cr.format} · ${cr.date} · ${cr.status}`,
+        snippet: cr.prepNote?.slice(0, 120),
         sourceDateLabel: cr.date,
+        sourceOwnerName: cr.supervisorName,
+        sourceMenuLabel: LINKED_SOURCE_META.coaching_appointment.menuLabel,
+        searchBlob: `${cr.topic} ${cr.format} ${cr.supervisorName} ${cr.teacherName} ${cr.prepNote || ''}`.toLowerCase(),
       });
     }
     for (const log of state.teachingLogs) {
+      const label = `บันทึกสอน/ผลผู้เรียน: ${log.subject} (${log.grade}) — ${log.topic}`;
+      const snippet = log.engagementNote || log.whatWorked || log.nextAdjustment;
       list.push({
         key: `teaching_log::${log.id}`,
         sourceType: 'teaching_log',
         sourceId: log.id,
-        label: `ผลผู้เรียน/บันทึกสอน: ${log.subject} (${log.grade}) — ${log.topic}`,
+        label,
         subtitle: `${log.method} · ${log.date}`,
+        snippet: snippet?.slice(0, 120),
         sourceDateLabel: log.date,
+        sourceOwnerName: currentUserName,
+        sourceMenuLabel: LINKED_SOURCE_META.teaching_log.menuLabel,
+        searchBlob: `${label} ${log.subject} ${log.grade} ${log.topic} ${log.method} ${snippet || ''}`.toLowerCase(),
+      });
+    }
+    for (const plan of state.supervisionPlans) {
+      const snippet = plan.sharedGoal || plan.needIdentified;
+      list.push({
+        key: `supervision_plan::${plan.id}`,
+        sourceType: 'supervision_plan',
+        sourceId: plan.id,
+        label: `แผนการนิเทศ: ${plan.title}`,
+        subtitle: `${plan.targetGroup} · ${plan.period} · ${plan.status}`,
+        snippet: snippet?.slice(0, 120),
+        sourceDateLabel: plan.period,
+        sourceMenuLabel: LINKED_SOURCE_META.supervision_plan.menuLabel,
+        searchBlob: `${plan.title} ${plan.targetGroup} ${plan.sharedGoal} ${plan.needIdentified} ${plan.tools}`.toLowerCase(),
+      });
+    }
+    for (const item of state.portfolioItems) {
+      list.push({
+        key: `portfolio_item::${item.id}`,
+        sourceType: 'portfolio_item',
+        sourceId: item.id,
+        label: `${item.category}: ${item.title}`,
+        subtitle: `${item.date}${item.attachmentFileName ? ` · แนบ ${item.attachmentFileName}` : ''}`,
+        snippet: item.note?.slice(0, 120),
+        sourceDateLabel: item.date,
+        sourceOwnerName: currentUserName,
+        sourceMenuLabel: LINKED_SOURCE_META.portfolio_item.menuLabel,
+        searchBlob: `${item.title} ${item.category} ${item.note} ${item.attachmentFileName || ''}`.toLowerCase(),
+      });
+    }
+    for (const post of state.plcPosts) {
+      list.push({
+        key: `plc_post::${post.id}`,
+        sourceType: 'plc_post',
+        sourceId: post.id,
+        label: `PLC: ${post.title}`,
+        subtitle: `${post.author} · ${post.group} · ${post.createdAt}`,
+        snippet: post.summary?.slice(0, 120),
+        sourceDateLabel: post.createdAt,
+        sourceOwnerName: post.author,
+        sourceMenuLabel: LINKED_SOURCE_META.plc_post.menuLabel,
+        searchBlob: `${post.title} ${post.category} ${post.group} ${post.author} ${post.summary}`.toLowerCase(),
+      });
+    }
+    for (const cert of state.certificates) {
+      list.push({
+        key: `certificate::${cert.id}`,
+        sourceType: 'certificate',
+        sourceId: cert.id,
+        label: `เกียรติบัตร: ${cert.title}`,
+        subtitle: `${cert.issuer} · ${cert.hours} ชม. · ${cert.date}`,
+        snippet: cert.description?.slice(0, 120),
+        sourceDateLabel: cert.date,
+        sourceOwnerName: cert.issuer,
+        sourceMenuLabel: LINKED_SOURCE_META.certificate.menuLabel,
+        searchBlob: `${cert.title} ${cert.issuer} ${cert.description}`.toLowerCase(),
       });
     }
     return list;
-  }, [state.coachingRecords, state.teachingLogs]);
+  }, [
+    state.coachingRecords,
+    state.teachingLogs,
+    state.supervisionPlans,
+    state.portfolioItems,
+    state.plcPosts,
+    state.certificates,
+    currentUserName,
+  ]);
+
+  const goalKeywords = useMemo(() => extractGoalKeywords(goal), [goal]);
+
+  const scrollToMilestoneSection = (
+    milestoneId: string,
+    sectionKey: 'sub' | 'entries' | 'links' | 'evidence'
+  ) => {
+    setExpandedId(milestoneId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`ms-${milestoneId}-sec-${sectionKey}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
 
   const handleApplyPdcaTemplate = async () => {
     const defaults = createDefaultPdcaMilestones();
@@ -748,9 +1085,11 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
     setEntryType(defaultType);
     setReplyToEntry(replyTarget || null);
     setEditingEntryId(null);
+    setEntryPracticeDate('');
     setEntrySummary('');
     setEntryOutcome('');
     setEntryIssues('');
+    setEntryAdjustment('');
   };
 
   const openEditEntryForm = (milestoneId: string, entry: GoalProgressEntry) => {
@@ -758,9 +1097,11 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
     setEntryType(entry.entryType);
     setReplyToEntry(null);
     setEditingEntryId(entry.id);
+    setEntryPracticeDate(entry.practiceDate || '');
     setEntrySummary(entry.summary);
     setEntryOutcome(entry.outcome || '');
     setEntryIssues(entry.issues || '');
+    setEntryAdjustment(entry.adjustmentFromPlan || '');
   };
 
   const handleSubmitEntry = async (e: React.FormEvent, milestoneId: string) => {
@@ -782,9 +1123,11 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                         ? {
                             ...item,
                             entryType,
+                            practiceDate: entryPracticeDate.trim() || undefined,
                             summary: entrySummary.trim(),
                             outcome: entryOutcome.trim() || undefined,
                             issues: entryIssues.trim() || undefined,
+                            adjustmentFromPlan: entryAdjustment.trim() || undefined,
                           }
                         : item
                     ),
@@ -803,9 +1146,11 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
           authorName: currentUserName || (isSupFeedback ? 'ศึกษานิเทศก์' : 'ครูผู้สอน'),
           authorRole: isSupFeedback ? (isAdminUser ? 'admin' : 'supervisor') : roleTag,
           entryType,
+          practiceDate: entryPracticeDate.trim() || undefined,
           summary: entrySummary.trim(),
           outcome: entryOutcome.trim() || undefined,
           issues: entryIssues.trim() || undefined,
+          adjustmentFromPlan: entryAdjustment.trim() || undefined,
           replyToEntryId: replyToEntry?.id,
         };
         await onMutateMilestones(
@@ -832,9 +1177,11 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
       setOpenEntryFormFor(null);
       setReplyToEntry(null);
       setEditingEntryId(null);
+      setEntryPracticeDate('');
       setEntrySummary('');
       setEntryOutcome('');
       setEntryIssues('');
+      setEntryAdjustment('');
     } finally {
       setSavingEntry(false);
     }
@@ -860,6 +1207,8 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
   const openLinkModal = (milestone: GrowthMilestone) => {
     setLinkModalMilestoneId(milestone.id);
     setLinkCategoryTab('all');
+    setLinkSearch('');
+    setLinkRelevantOnly(false);
     const existingKeys = new Set(
       (milestone.linkedRecords || []).map((lr) => `${lr.sourceType}::${lr.sourceId}`)
     );
@@ -883,7 +1232,7 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
         nextLinks.push(lr);
       }
     }
-    // Add newly selected candidates
+    // Add newly selected candidates with provenance metadata
     for (const key of selectedLinkKeys) {
       if (existingMap.has(key)) continue;
       const cand = linkCandidates.find((c) => c.key === key);
@@ -894,6 +1243,17 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
         sourceId: cand.sourceId,
         label: cand.label,
         sourceDateLabel: cand.sourceDateLabel,
+        sourceOwnerName: cand.sourceOwnerName,
+        sourceMenuLabel: cand.sourceMenuLabel,
+        stage: ms.phase,
+        relationshipType:
+          ms.phase === 'P'
+            ? 'ข้อมูลฐาน/วางแผน'
+            : ms.phase === 'D'
+              ? 'หลักฐานการปฏิบัติ'
+              : ms.phase === 'C'
+                ? 'หลักฐานการประเมินผล'
+                : 'ผลต่อยอด/ขยายผล',
         linkedAt: nowThaiLabel(),
         linkedByUid: currentUserUid,
         linkedByName: currentUserName,
@@ -924,77 +1284,109 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
     );
   };
 
-  const handleUploadImage = async (milestoneId: string, file: File | undefined) => {
-    if (!file) return;
+  const handleUploadImages = async (milestoneId: string, fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
     setUploadError((prev) => ({ ...prev, [milestoneId]: '' }));
     setUploadingMilestoneId(milestoneId);
-    setUploadProgress(15);
+    const errors: string[] = [];
+
     try {
-      const processedDataUrl = await processImageForPdpa(file);
-      const blob = dataUrlToBlob(processedDataUrl);
-      const safeName = file.name.replace(/\.[^/.]+$/, '') + '.jpg';
-      const ev = await onUploadEvidence(
-        goal.id,
-        milestoneId,
-        blob,
-        {
-          kind: 'image',
-          title: file.name.replace(/\.[^/.]+$/, ''),
-          fileName: safeName,
-          mimeType: blob.type || 'image/jpeg',
-          sizeBytes: blob.size,
-        },
-        (p) => setUploadProgress(p)
-      );
-      const localPreviewUrl = URL.createObjectURL(blob);
-      setEvidenceBlobUrls((prev) => ({ ...prev, [ev.id]: localPreviewUrl }));
-    } catch (err) {
-      setUploadError((prev) => ({
-        ...prev,
-        [milestoneId]:
-          err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดรูปภาพได้ กรุณาลองใหม่',
-      }));
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setUploadStatusText(`กำลังอัปโหลดรูปภาพ ${i + 1}/${files.length}: ${file.name}`);
+        setUploadProgress(5);
+        try {
+          const processedDataUrl = await processImageForPdpa(file);
+          const blob = dataUrlToBlob(processedDataUrl);
+          const safeName = file.name.replace(/\.[^/.]+$/, '') + '.jpg';
+          const ev = await onUploadEvidence(
+            goal.id,
+            milestoneId,
+            blob,
+            {
+              kind: 'image',
+              title: file.name.replace(/\.[^/.]+$/, ''),
+              fileName: safeName,
+              mimeType: blob.type || 'image/jpeg',
+              sizeBytes: blob.size,
+            },
+            (p) => setUploadProgress(p)
+          );
+          const localPreviewUrl = URL.createObjectURL(blob);
+          setEvidenceBlobUrls((prev) => ({ ...prev, [ev.id]: localPreviewUrl }));
+        } catch (err) {
+          errors.push(
+            `${file.name}: ${err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดรูปภาพได้'}`
+          );
+        }
+      }
+      if (errors.length > 0) {
+        setUploadError((prev) => ({
+          ...prev,
+          [milestoneId]: `อัปโหลดไม่สำเร็จ ${errors.length} รูป — ${errors.join(' | ')}`,
+        }));
+      }
     } finally {
       setUploadingMilestoneId(null);
       setUploadProgress(0);
+      setUploadStatusText('');
     }
   };
 
-  const handleUploadDocument = async (milestoneId: string, file: File | undefined) => {
-    if (!file) return;
+  const handleUploadFiles = async (milestoneId: string, fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) return;
+    const maxMb = Math.round(MAX_GOAL_EVIDENCE_FILE_BYTES / (1024 * 1024));
     setUploadError((prev) => ({ ...prev, [milestoneId]: '' }));
-    if (file.size > MAX_PORTFOLIO_CHUNKED_FILE_BYTES) {
-      setUploadError((prev) => ({
-        ...prev,
-        [milestoneId]: `ไฟล์มีขนาดใหญ่เกิน ${Math.round(MAX_PORTFOLIO_CHUNKED_FILE_BYTES / (1024 * 1024))} MB`,
-      }));
-      return;
-    }
     setUploadingMilestoneId(milestoneId);
-    setUploadProgress(5);
+    const errors: string[] = [];
+
     try {
-      await onUploadEvidence(
-        goal.id,
-        milestoneId,
-        file,
-        {
-          kind: 'file',
-          title: file.name,
-          fileName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-        },
-        (p) => setUploadProgress(p)
-      );
-    } catch (err) {
-      setUploadError((prev) => ({
-        ...prev,
-        [milestoneId]:
-          err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดไฟล์ได้ กรุณาลองใหม่',
-      }));
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        if (file.size <= 0) {
+          errors.push(`${file.name}: ไฟล์ว่าง (0 ไบต์)`);
+          continue;
+        }
+        if (file.size > MAX_GOAL_EVIDENCE_FILE_BYTES) {
+          errors.push(`${file.name}: ขนาด ${formatBytes(file.size)} เกินขีดจำกัด ${maxMb} MB`);
+          continue;
+        }
+        setUploadStatusText(
+          `กำลังอัปโหลดไฟล์ ${i + 1}/${files.length}: ${file.name} (${formatBytes(file.size)})`
+        );
+        setUploadProgress(1);
+        try {
+          await onUploadEvidence(
+            goal.id,
+            milestoneId,
+            file,
+            {
+              kind: 'file',
+              title: file.name,
+              fileName: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              sizeBytes: file.size,
+            },
+            (p) => setUploadProgress(p)
+          );
+        } catch (err) {
+          errors.push(
+            `${file.name}: ${err instanceof Error ? err.message : 'ไม่สามารถอัปโหลดไฟล์ได้'}`
+          );
+        }
+      }
+      if (errors.length > 0) {
+        setUploadError((prev) => ({
+          ...prev,
+          [milestoneId]: `อัปโหลดไม่สำเร็จ ${errors.length} ไฟล์ — ${errors.join(' | ')}`,
+        }));
+      }
     } finally {
       setUploadingMilestoneId(null);
       setUploadProgress(0);
+      setUploadStatusText('');
     }
   };
 
@@ -1051,10 +1443,17 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
   };
 
   const activeLinkMilestone = goal.milestones.find((m) => m.id === linkModalMilestoneId);
-  const filteredCandidates =
-    linkCategoryTab === 'all'
-      ? linkCandidates
-      : linkCandidates.filter((c) => c.sourceType === linkCategoryTab);
+  const filteredCandidates = useMemo(() => {
+    const q = linkSearch.trim().toLowerCase();
+    return linkCandidates.filter((c) => {
+      if (linkCategoryTab !== 'all' && c.sourceType !== linkCategoryTab) return false;
+      if (q && !c.searchBlob.includes(q)) return false;
+      if (linkRelevantOnly && goalKeywords.length > 0) {
+        return goalKeywords.some((kw) => c.searchBlob.includes(kw));
+      }
+      return true;
+    });
+  }, [linkCandidates, linkCategoryTab, linkSearch, linkRelevantOnly, goalKeywords]);
 
   return (
     <div className="space-y-3 pt-1">
@@ -1166,50 +1565,70 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
               {/* Milestone header */}
               <div className="p-3 sm:p-3.5 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(isExpanded ? null : ms.id)}
-                    className="flex-1 min-w-0 text-left flex items-start gap-2.5 group"
-                  >
-                    <span
+                  <div className="flex-1 min-w-0 flex items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : ms.id)}
                       className={`mt-0.5 shrink-0 px-2 py-0.5 rounded-md border text-[11px] font-bold ${
                         phaseInfo?.badge || 'bg-slate-100 text-slate-700 border-slate-200'
                       }`}
                     >
                       {ms.phase || '•'}
-                    </span>
+                    </button>
                     <div className="min-w-0 flex-1">
-                      <p
-                        className={`text-sm font-bold leading-snug ${
-                          workStatus === 'ดำเนินการแล้ว'
-                            ? 'text-emerald-900'
-                            : 'text-slate-900 group-hover:text-sky-800'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(isExpanded ? null : ms.id)}
+                        className="text-left w-full group"
                       >
-                        {ms.label}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                        <p
+                          className={`text-sm font-bold leading-snug ${
+                            workStatus === 'ดำเนินการแล้ว'
+                              ? 'text-emerald-900'
+                              : 'text-slate-900 group-hover:text-sky-800'
+                          }`}
+                        >
+                          {ms.label}
+                        </p>
+                      </button>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
                         {subActivities.length > 0 && (
-                          <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => scrollToMilestoneSection(ms.id, 'sub')}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 transition-colors"
+                          >
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                             กิจกรรมย่อย {subDone}/{subActivities.length}
-                          </span>
+                          </button>
                         )}
-                        <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => scrollToMilestoneSection(ms.id, 'entries')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800 transition-colors"
+                        >
                           <MessageSquare className="w-3 h-3 text-sky-600" />
                           บันทึก {entries.length}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => scrollToMilestoneSection(ms.id, 'links')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800 transition-colors"
+                        >
                           <Link2 className="w-3 h-3 text-indigo-600" />
                           เชื่อมโยง {linkedRecords.length}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => scrollToMilestoneSection(ms.id, 'evidence')}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800 transition-colors"
+                        >
                           <Paperclip className="w-3 h-3 text-amber-600" />
                           หลักฐาน {evidences.length}
-                        </span>
+                        </button>
                       </div>
                     </div>
-                  </button>
+                  </div>
 
                   <div className="flex items-center gap-1 shrink-0">
                     {canEditAsTeacher && (
@@ -1382,8 +1801,40 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
               {/* Expanded 4-section PDCA dossier */}
               {isExpanded && (
                 <div className="border-t border-slate-200 p-3 sm:p-4 space-y-5 bg-white rounded-b-xl">
+                  {/* Phase-specific structured PDCA panels */}
+                  {ms.phase === 'P' && onSaveGoalFields && (
+                    <PlanPhasePanel
+                      goal={goal}
+                      canEditAsTeacher={canEditAsTeacher}
+                      canEditAsSupervisor={canEditAsSupervisor}
+                      currentUserUid={currentUserUid}
+                      currentUserName={currentUserName}
+                      onSaveGoalFields={onSaveGoalFields}
+                    />
+                  )}
+                  {ms.phase === 'C' && onSaveGoalFields && (
+                    <CheckPhasePanel
+                      goal={goal}
+                      state={state}
+                      canEditAsTeacher={canEditAsTeacher}
+                      canEditAsSupervisor={canEditAsSupervisor}
+                      currentUserUid={currentUserUid}
+                      currentUserName={currentUserName}
+                      roleTag={roleTag}
+                      onSaveGoalFields={onSaveGoalFields}
+                    />
+                  )}
+                  {ms.phase === 'A' && onSaveGoalFields && onStartNewCycle && (
+                    <ActPhasePanel
+                      goal={goal}
+                      canEditAsTeacher={canEditAsTeacher}
+                      onSaveGoalFields={onSaveGoalFields}
+                      onStartNewCycle={onStartNewCycle}
+                    />
+                  )}
+
                   {/* SECTION 1: รายละเอียดของก้าว */}
-                  <section className="space-y-3">
+                  <section id={`ms-${ms.id}-sec-sub`} className="space-y-3 scroll-mt-4">
                     <div className="flex items-center gap-2">
                       <ClipboardList className="w-4 h-4 text-sky-600 shrink-0" />
                       <h3 className="text-xs sm:text-sm font-bold text-slate-900">
@@ -1593,7 +2044,7 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                   <hr className="border-slate-100" />
 
                   {/* SECTION 2: บันทึกความก้าวหน้า */}
-                  <section className="space-y-3">
+                  <section id={`ms-${ms.id}-sec-entries`} className="space-y-3 scroll-mt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1675,21 +2126,49 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                           className="w-full p-2.5 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm"
                         />
                         {entryType !== 'supervisor_feedback' && entryType !== 'teacher_reply' && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <input
-                              type="text"
-                              value={entryOutcome}
-                              onChange={(e) => setEntryOutcome(e.target.value)}
-                              placeholder="ผลเป็นอย่างไร (เช่น ผู้เรียนมีส่วนร่วมมากขึ้น)"
-                              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
-                            />
-                            <input
-                              type="text"
-                              value={entryIssues}
-                              onChange={(e) => setEntryIssues(e.target.value)}
-                              placeholder="พบปัญหาหรืออุปสรรคอะไร (ถ้ามี)"
-                              className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
-                            />
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <label className="block space-y-1">
+                                <span className="text-[11px] font-medium text-slate-600 inline-flex items-center gap-1">
+                                  <Calendar className="w-3 h-3 text-slate-400" />
+                                  วันที่ลงมือปฏิบัติจริง (ไม่บังคับ)
+                                </span>
+                                <input
+                                  type="date"
+                                  value={entryPracticeDate}
+                                  onChange={(e) => setEntryPracticeDate(e.target.value)}
+                                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
+                                />
+                              </label>
+                              <label className="block space-y-1">
+                                <span className="text-[11px] font-medium text-slate-600">
+                                  สิ่งที่ปรับเปลี่ยนจากแผน P (ถ้ามี)
+                                </span>
+                                <input
+                                  type="text"
+                                  value={entryAdjustment}
+                                  onChange={(e) => setEntryAdjustment(e.target.value)}
+                                  placeholder="เช่น เพิ่มเวลาอภิปรายกลุ่มจาก 10 เป็น 15 นาที"
+                                  className="w-full min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
+                                />
+                              </label>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={entryOutcome}
+                                onChange={(e) => setEntryOutcome(e.target.value)}
+                                placeholder="ผลเป็นอย่างไร (เช่น ผู้เรียนมีส่วนร่วมมากขึ้น)"
+                                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={entryIssues}
+                                onChange={(e) => setEntryIssues(e.target.value)}
+                                placeholder="พบปัญหาหรืออุปสรรคอะไร (ถ้ามี)"
+                                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
+                              />
+                            </div>
                           </div>
                         )}
                         <div className="flex justify-end gap-1.5">
@@ -1812,7 +2291,14 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                                 {entry.summary}
                               </p>
 
-                              {(entry.outcome || entry.issues) && (
+                              {entry.practiceDate && (
+                                <p className="text-[11px] text-slate-600 inline-flex items-center gap-1">
+                                  <Calendar className="w-3 h-3 text-emerald-600" />
+                                  วันที่ปฏิบัติจริง: <span className="font-semibold">{entry.practiceDate}</span>
+                                </p>
+                              )}
+
+                              {(entry.outcome || entry.issues || entry.adjustmentFromPlan) && (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px]">
                                   {entry.outcome && (
                                     <div className="p-2 rounded-lg bg-white border border-slate-100">
@@ -1824,6 +2310,12 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                                     <div className="p-2 rounded-lg bg-white border border-slate-100">
                                       <span className="font-semibold text-amber-700">ปัญหาที่พบ: </span>
                                       <span className="text-slate-700">{entry.issues}</span>
+                                    </div>
+                                  )}
+                                  {entry.adjustmentFromPlan && (
+                                    <div className="p-2 rounded-lg bg-white border border-slate-100 sm:col-span-2">
+                                      <span className="font-semibold text-sky-700">สิ่งที่ปรับจากแผน: </span>
+                                      <span className="text-slate-700">{entry.adjustmentFromPlan}</span>
                                     </div>
                                   )}
                                 </div>
@@ -1858,7 +2350,7 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                   <hr className="border-slate-100" />
 
                   {/* SECTION 3: ข้อมูลที่เชื่อมโยง (LIVE LINKING — NEVER COPY) */}
-                  <section className="space-y-3">
+                  <section id={`ms-${ms.id}-sec-links`} className="space-y-3 scroll-mt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Link2 className="w-4 h-4 text-indigo-600 shrink-0" />
@@ -1888,11 +2380,7 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                           const meta =
                             LINKED_SOURCE_META[lr.sourceType] ||
                             LINKED_SOURCE_META.coaching_appointment;
-                          const resolved = resolveLinkedRecord(
-                            lr,
-                            state.coachingRecords,
-                            state.teachingLogs
-                          );
+                          const resolved = resolveLinkedRecord(lr, state);
                           const isDetailOpen = expandedLiveLinkKeys.has(lr.id);
 
                           return (
@@ -1900,13 +2388,16 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                               key={lr.id}
                               className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
                             >
-                              <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                                 <div className="space-y-1 min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span
                                       className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${meta.color}`}
                                     >
                                       {meta.short}
+                                    </span>
+                                    <span className="text-[10px] text-slate-600 bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                      เมนู: {resolved.menuLabel}
                                     </span>
                                     {resolved.accessible ? (
                                       <span className="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
@@ -1922,13 +2413,20 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                                   <p className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
                                     {resolved.title}
                                   </p>
-                                  <p className="text-[11px] text-slate-500">
-                                    {resolved.accessible
-                                      ? `${resolved.dateLabel || lr.sourceDateLabel || ''}${resolved.statusLabel ? ` · ${resolved.statusLabel}` : ''}`
-                                      : `ข้อมูลต้นทางจำกัดสิทธิ์การเข้าถึงหรือไม่พบข้อมูลแล้ว · เชื่อมโยงเมื่อ ${lr.linkedAt}`}
+                                  <p className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span>
+                                      วันที่ต้นทาง: {resolved.dateLabel || lr.sourceDateLabel || 'ไม่ระบุ'}
+                                    </span>
+                                    {resolved.recorderName && (
+                                      <span>· ผู้บันทึก: {resolved.recorderName}</span>
+                                    )}
+                                    {resolved.statusLabel && <span>· {resolved.statusLabel}</span>}
+                                    <span className="text-slate-400">
+                                      · เชื่อมโยงเมื่อ {lr.linkedAt}
+                                    </span>
                                   </p>
                                 </div>
-                                <div className="flex items-center gap-1 shrink-0">
+                                <div className="flex flex-wrap items-center gap-1 shrink-0">
                                   {resolved.accessible && resolved.highlights.length > 0 && (
                                     <button
                                       type="button"
@@ -1945,14 +2443,26 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                                       {isDetailOpen ? 'ซ่อน' : 'ดูรายละเอียด'}
                                     </button>
                                   )}
+                                  {onNavigate && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onNavigate(resolved.targetScreen)}
+                                      className="px-2 py-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-50 text-[11px] font-semibold text-indigo-700 inline-flex items-center gap-1"
+                                    >
+                                      <ArrowUpRight className="w-3 h-3" />
+                                      เปิดดูต้นฉบับ
+                                    </button>
+                                  )}
                                   {(canEditAsTeacher || canEditAsSupervisor) && (
                                     <button
                                       type="button"
                                       onClick={() => void handleUnlinkRecord(ms.id, lr.id)}
+                                      title="ยกเลิกเชื่อมโยง (ไม่ลบข้อมูลต้นทาง)"
                                       aria-label={`ยกเลิกเชื่อมโยง ${resolved.title}`}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                                      className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 inline-flex items-center gap-0.5"
                                     >
-                                      <X className="w-3.5 h-3.5" />
+                                      <X className="w-3 h-3" />
+                                      ยกเลิกเชื่อมโยง
                                     </button>
                                   )}
                                 </div>
@@ -1982,7 +2492,30 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                   <hr className="border-slate-100" />
 
                   {/* SECTION 4: หลักฐานประกอบ */}
-                  <section className="space-y-3">
+                  <section
+                    id={`ms-${ms.id}-sec-evidence`}
+                    className={`space-y-3 scroll-mt-4 rounded-xl transition-colors ${
+                      dragOverMilestoneId === ms.id
+                        ? 'ring-2 ring-sky-400 bg-sky-50/40 p-2 -m-2'
+                        : ''
+                    }`}
+                    onDragOver={(e) => {
+                      if (!(canEditAsTeacher || canEditAsSupervisor)) return;
+                      e.preventDefault();
+                      if (dragOverMilestoneId !== ms.id) setDragOverMilestoneId(ms.id);
+                    }}
+                    onDragLeave={(e) => {
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                      if (dragOverMilestoneId === ms.id) setDragOverMilestoneId(null);
+                    }}
+                    onDrop={(e) => {
+                      if (!(canEditAsTeacher || canEditAsSupervisor)) return;
+                      e.preventDefault();
+                      setDragOverMilestoneId(null);
+                      if (uploadingMilestoneId) return;
+                      void handleUploadFiles(ms.id, e.dataTransfer.files);
+                    }}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Paperclip className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1994,27 +2527,28 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                         <div className="flex flex-wrap gap-1.5">
                           <label className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-sky-50 hover:border-sky-200 text-xs font-semibold text-slate-700 hover:text-sky-800 inline-flex items-center gap-1 cursor-pointer">
                             <ImagePlus className="w-3.5 h-3.5 text-sky-600" />
-                            <span>รูปภาพ</span>
+                            <span>รูปภาพ (หลายรูป)</span>
                             <input
                               type="file"
                               accept="image/*"
+                              multiple
                               disabled={uploadingMilestoneId === ms.id}
                               onChange={(e) => {
-                                void handleUploadImage(ms.id, e.target.files?.[0]);
+                                void handleUploadImages(ms.id, e.target.files);
                                 e.target.value = '';
                               }}
                               className="hidden"
                             />
                           </label>
-                          <label className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 hover:border-amber-200 text-xs font-semibold text-slate-700 hover:text-amber-800 inline-flex items-center gap-1 cursor-pointer">
-                            <Upload className="w-3.5 h-3.5 text-amber-600" />
-                            <span>ไฟล์/PDF</span>
+                          <label className="min-h-[32px] px-2.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 inline-flex items-center gap-1 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5 text-amber-700" />
+                            <span>อัปโหลดไฟล์ (ทุกประเภท · หลายไฟล์)</span>
                             <input
                               type="file"
-                              accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip"
+                              multiple
                               disabled={uploadingMilestoneId === ms.id}
                               onChange={(e) => {
-                                void handleUploadDocument(ms.id, e.target.files?.[0]);
+                                void handleUploadFiles(ms.id, e.target.files);
                                 e.target.value = '';
                               }}
                               className="hidden"
@@ -2035,14 +2569,19 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                     </div>
 
                     {uploadingMilestoneId === ms.id && (
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 text-xs text-sky-700">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>กำลังอัปโหลดหลักฐาน... {uploadProgress}%</span>
+                      <div className="space-y-1.5 rounded-lg bg-sky-50 border border-sky-200 p-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs text-sky-800">
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            <span className="truncate">
+                              {uploadStatusText || 'กำลังอัปโหลดหลักฐาน...'}
+                            </span>
+                          </span>
+                          <span className="font-bold tabular-nums shrink-0">{uploadProgress}%</span>
                         </div>
-                        <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-1.5 rounded-full bg-sky-100 overflow-hidden">
                           <div
-                            className="h-full bg-sky-500 transition-all"
+                            className="h-full bg-sky-600 transition-all"
                             style={{ width: `${uploadProgress}%` }}
                           />
                         </div>
@@ -2050,7 +2589,7 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                     )}
 
                     {uploadError[ms.id] && (
-                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 break-words">
                         {uploadError[ms.id]}
                       </p>
                     )}
@@ -2094,8 +2633,9 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                     )}
 
                     {evidences.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic py-1">
-                        ยังไม่มีหลักฐานประกอบในก้าวนี้ (รองรับภาพปลอดภัย PDPA, PDF/เอกสาร ≤20 MB และลิงก์วิดีโอ/อ้างอิง)
+                      <p className="text-xs text-slate-500 border border-dashed border-slate-300 rounded-xl p-3 text-center bg-slate-50/60">
+                        ยังไม่มีหลักฐานประกอบในก้าวนี้ — กดเลือกหรือลากไฟล์มาวางที่นี่ได้หลายไฟล์พร้อมกัน รองรับทุกประเภทไฟล์ สูงสุด{' '}
+                        {Math.round(MAX_GOAL_EVIDENCE_FILE_BYTES / (1024 * 1024))} MB ต่อไฟล์ (และลิงก์วิดีโอ/อ้างอิง)
                       </p>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2134,19 +2674,37 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                               ) : (
                                 <div
                                   className={`w-10 h-10 rounded-lg border shrink-0 flex items-center justify-center ${
-                                    ev.kind === 'video'
+                                    ev.kind === 'video' || ev.mimeType?.startsWith('video/')
                                       ? 'bg-violet-50 border-violet-200 text-violet-600'
                                       : ev.kind === 'link'
                                         ? 'bg-sky-50 border-sky-200 text-sky-600'
-                                        : 'bg-amber-50 border-amber-200 text-amber-700'
+                                        : ev.mimeType?.startsWith('audio/')
+                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                          : ev.mimeType?.startsWith('image/')
+                                            ? 'bg-sky-50 border-sky-200 text-sky-700'
+                                            : /\.(zip|rar|7z|tar|gz)$/i.test(ev.fileName || ev.title)
+                                              ? 'bg-orange-50 border-orange-200 text-orange-700'
+                                              : 'bg-amber-50 border-amber-200 text-amber-700'
                                   }`}
                                 >
                                   {ev.kind === 'video' ? (
                                     <Video className="w-4 h-4" />
+                                  ) : ev.mimeType?.startsWith('video/') ? (
+                                    <FileVideo className="w-4 h-4" />
                                   ) : ev.kind === 'link' ? (
                                     <ExternalLink className="w-4 h-4" />
-                                  ) : (
+                                  ) : ev.mimeType?.startsWith('audio/') ? (
+                                    <FileAudio className="w-4 h-4" />
+                                  ) : ev.mimeType?.startsWith('image/') ? (
+                                    <FileImage className="w-4 h-4" />
+                                  ) : /\.(zip|rar|7z|tar|gz)$/i.test(ev.fileName || ev.title) ? (
+                                    <FileArchive className="w-4 h-4" />
+                                  ) : /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|rtf)$/i.test(
+                                      ev.fileName || ev.title
+                                    ) ? (
                                     <FileText className="w-4 h-4" />
+                                  ) : (
+                                    <Paperclip className="w-4 h-4" />
                                   )}
                                 </div>
                               )}
@@ -2260,41 +2818,70 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
               </button>
             </div>
 
-            <div className="px-4 py-2.5 border-b border-slate-100 flex flex-wrap gap-1.5 bg-slate-50/70">
-              <button
-                type="button"
-                onClick={() => setLinkCategoryTab('all')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
-                  linkCategoryTab === 'all'
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                ทั้งหมด ({linkCandidates.length})
-              </button>
-              {LINKED_CATEGORY_ORDER.map((cat) => {
-                const count = linkCandidates.filter((c) => c.sourceType === cat).length;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setLinkCategoryTab(cat)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
-                      linkCategoryTab === cat
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {LINKED_SOURCE_META[cat].short} ({count})
-                  </button>
-                );
-              })}
+            <div className="px-4 py-3 border-b border-slate-100 space-y-2.5 bg-slate-50/70">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={linkSearch}
+                    onChange={(e) => setLinkSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อเรื่อง รายวิชา ผู้บันทึก หรือเนื้อหา..."
+                    className="w-full min-h-[34px] pl-8 pr-3 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkRelevantOnly((v) => !v)}
+                  className={`min-h-[34px] px-3 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                    linkRelevantOnly
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  เฉพาะที่เกี่ยวข้องกับเป้าหมายนี้
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLinkCategoryTab('all')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    linkCategoryTab === 'all'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  ทั้งหมด ({linkCandidates.length})
+                </button>
+                {LINKED_CATEGORY_ORDER.map((cat) => {
+                  const count = linkCandidates.filter((c) => c.sourceType === cat).length;
+                  if (count === 0 && linkCategoryTab !== cat) return null;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setLinkCategoryTab(cat)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        linkCategoryTab === cat
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {LINKED_SOURCE_META[cat].short} ({count})
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               {filteredCandidates.length === 0 ? (
                 <div className="text-center py-8 text-xs text-slate-500">
-                  ไม่พบข้อมูลในหมวดหมู่นี้ที่คุณมีสิทธิ์เข้าถึง
+                  {linkRelevantOnly
+                    ? 'ไม่พบรายการที่ตรงกับคำสำคัญของเป้าหมายนี้ ลองปิดตัวกรองหรือค้นหาด้วยคำอื่น'
+                    : 'ไม่พบข้อมูลในหมวดหมู่นี้ที่คุณมีสิทธิ์เข้าถึง'}
                 </div>
               ) : (
                 filteredCandidates.map((cand) => {
@@ -2329,11 +2916,19 @@ export const GoalPdcaDossier: React.FC<GoalPdcaDossierProps> = ({
                           >
                             {meta.label}
                           </span>
+                          <span className="text-[10px] text-slate-500">
+                            {cand.sourceMenuLabel}
+                          </span>
                         </div>
                         <p className="text-xs sm:text-sm font-semibold text-slate-900 mt-1">
                           {cand.label}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5">{cand.subtitle}</p>
+                        {cand.snippet && (
+                          <p className="text-[11px] text-slate-600 mt-1 line-clamp-2 bg-slate-50 rounded-md px-2 py-1 border border-slate-100">
+                            {cand.snippet}
+                          </p>
+                        )}
                       </div>
                     </label>
                   );

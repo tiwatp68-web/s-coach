@@ -587,7 +587,8 @@ export function useCoachStore(userContext: StoreUserContext | null) {
       return loadSharedGoalEvidenceBlobUrl(
         goalId,
         evidence.chunkKey,
-        evidence.mimeType || 'application/octet-stream'
+        evidence.mimeType || 'application/octet-stream',
+        evidence.chunkCount
       );
     },
     []
@@ -597,7 +598,11 @@ export function useCoachStore(userContext: StoreUserContext | null) {
     async (goalId: string, milestoneId: string, evidence: GoalEvidenceItem): Promise<void> => {
       const target = latestStateRef.current.goals.find((g) => g.id === goalId);
       if (userContext?.uid && target?.supervisorUid && evidence.chunkKey) {
-        await deleteSharedGoalEvidenceChunks(goalId, evidence.chunkKey).catch(() => undefined);
+        await deleteSharedGoalEvidenceChunks(
+          goalId,
+          evidence.chunkKey,
+          evidence.chunkCount
+        ).catch(() => undefined);
       }
       await mutateGoalMilestones(
         goalId,

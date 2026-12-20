@@ -285,7 +285,7 @@ service cloud.firestore {
         && isValidId(data.goalId)
         && data.goalId == goalId
         && isValidId(data.ownerUid)
-        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 40
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 150
         && data.data is string && data.data.size() >= 1 && data.data.size() <= 960000
         && data.createdAt is timestamp;
     }

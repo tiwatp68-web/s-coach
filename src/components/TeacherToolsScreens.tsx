@@ -27,13 +27,21 @@ import {
   Link2,
   ExternalLink,
   CalendarClock,
+  BarChart3,
+  History,
 } from 'lucide-react';
 import {
   ScoachState,
+  ScreenId,
   GrowthGoal,
   GrowthMilestone,
   GoalEvidenceItem,
+  GoalPdcaCycleSnapshot,
+  GoalSuccessAssessment,
+  computeSuggestedOutcomeStatus,
+  computeSuggestedProcessStatus,
   createDefaultPdcaMilestones,
+  getMilestoneFollowUpStatus,
   getMilestoneWorkStatus,
   TeachingLog,
   PortfolioItem,
@@ -46,6 +54,12 @@ import {
 import { processImageForPdpa } from '../utils/pdpaImage';
 import { MAX_PORTFOLIO_CHUNKED_FILE_BYTES } from '../firebase';
 import { GoalPdcaDossier } from './GoalPdcaDossier';
+import {
+  GoalSuccessSummaryModal,
+  IMPACT_STATUS_STYLE,
+  OUTCOME_STATUS_STYLE,
+  PROCESS_STATUS_STYLE,
+} from './GoalPdcaSections';
 
 /* =========================================================
    03. Teacher Growth Goals Screen
@@ -97,6 +111,7 @@ export const GrowthGoalsScreen: React.FC<{
     logAction?: string
   ) => Promise<void> | void;
   onDeleteGoal?: (goalId: string) => Promise<void> | void;
+  onNavigate?: (screen: ScreenId) => void;
 }> = ({
   state,
   currentUserName,
@@ -117,6 +132,7 @@ export const GrowthGoalsScreen: React.FC<{
   onAddGoal,
   onUpdateGoal,
   onDeleteGoal,
+  onNavigate,
 }) => {
   const isTeacherView = state.role === 'teacher';
 
@@ -144,6 +160,7 @@ export const GrowthGoalsScreen: React.FC<{
   const [filterMode, setFilterMode] = useState<'all' | 'pending'>('all');
   const [decliningGoalId, setDecliningGoalId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
+  const [summaryModalGoalId, setSummaryModalGoalId] = useState<string | null>(null);
 
   useEffect(() => {
     if (
@@ -357,6 +374,57 @@ export const GrowthGoalsScreen: React.FC<{
       goal.id,
       { goalConfirmation: 'รอ ศน. ยืนยัน', rejectionReason: undefined },
       'เปลี่ยนสถานะเป้าหมายเป็นรอ ศน. ยืนยัน'
+    );
+  };
+
+  const handleStartNewCycle = async (goal: GrowthGoal) => {
+    if (!onUpdateGoal) return;
+    const currentCycleNum = goal.cycleNumber || 1;
+    const closedAt = new Date().toLocaleDateString('th-TH', {
+      day: 'numeric',
+      month: 'short',
+      year: '2-digit',
+    });
+    const snapshot: GoalPdcaCycleSnapshot = {
+      cycleNumber: currentCycleNum,
+      closedAt,
+      closedByName: currentUserName,
+      baseline: goal.baseline,
+      target: goal.target,
+      indicators: goal.indicators,
+      evidencePlan: goal.evidencePlan,
+      indicatorEvaluations: goal.indicatorEvaluations,
+      checkReflection: goal.checkReflection,
+      checkSupervisorReview: goal.checkSupervisorReview,
+      checkSummary: goal.checkSummary,
+      actPlan: goal.actPlan,
+      successAssessment: goal.successAssessment,
+      milestonesSummary: goal.milestones.map((m) => ({
+        phase: m.phase,
+        label: m.label,
+        workStatus: getMilestoneWorkStatus(m),
+        supervisorFollowUpStatus: getMilestoneFollowUpStatus(m),
+        entriesCount: m.progressEntries?.length || 0,
+        linkedCount: m.linkedRecords?.length || 0,
+        evidenceCount: m.evidences?.length || 0,
+      })),
+    };
+    const nextHistory = [...(goal.cycleHistory || []), snapshot];
+    await onUpdateGoal(
+      goal.id,
+      {
+        cycleNumber: currentCycleNum + 1,
+        cycleHistory: nextHistory,
+        // Preserve Baseline / Target / Indicators / Evidence Plan as carrying foundation
+        indicatorEvaluations: undefined,
+        checkReflection: undefined,
+        checkSupervisorReview: undefined,
+        checkSummary: undefined,
+        actPlan: undefined,
+        successAssessment: undefined,
+        milestones: createDefaultPdcaMilestones(),
+      },
+      `เริ่มวงจร PDCA รอบที่ ${currentCycleNum + 1} (บันทึกประวัติรอบที่ ${currentCycleNum} แล้ว)`
     );
   };
 
@@ -761,6 +829,12 @@ export const GrowthGoalsScreen: React.FC<{
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg font-bold text-slate-900">{goal.title}</h2>
+                      {((goal.cycleNumber || 1) > 1 || (goal.cycleHistory?.length || 0) > 0) && (
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg border bg-violet-50 text-violet-800 border-violet-200 inline-flex items-center gap-1">
+                          <History className="w-3 h-3" />
+                          PDCA รอบที่ {goal.cycleNumber || 1}
+                        </span>
+                      )}
                       {hasLinkedSup ? (
                         <span
                           className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${
@@ -781,15 +855,50 @@ export const GrowthGoalsScreen: React.FC<{
                       )}
                     </div>
                     <p className="text-sm text-slate-600">{goal.description}</p>
+                    {/* Compact 3-level separated status strip (Process / Outcome / Impact) */}
+                    {(() => {
+                      const pStatus =
+                        goal.successAssessment?.process || computeSuggestedProcessStatus(goal);
+                      const oStatus =
+                        goal.successAssessment?.outcome || computeSuggestedOutcomeStatus(goal);
+                      const iStatus = goal.successAssessment?.impact || 'ยังไม่ติดตาม';
+                      return (
+                        <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span
+                            className={`px-2 py-0.5 rounded-md border font-semibold ${PROCESS_STATUS_STYLE[pStatus]}`}
+                          >
+                            กระบวนการ (Process): {pStatus}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md border font-semibold ${OUTCOME_STATUS_STYLE[oStatus]}`}
+                          >
+                            ผลลัพธ์ (Outcome): {oStatus}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md border font-semibold ${IMPACT_STATUS_STYLE[iStatus]}`}
+                          >
+                            ผลกระทบ (Impact): {iStatus}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-2">
                     <div className="text-left sm:text-right">
                       <span className="text-2xl font-bold text-emerald-600 tabular-nums">{pct}%</span>
                       <p className="text-xs text-slate-500">
-                        สำเร็จ {done}/{goal.milestones.length} ก้าว
+                        ดำเนินงาน {done}/{goal.milestones.length} ก้าว
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSummaryModalGoalId(goal.id)}
+                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-xs font-semibold text-indigo-800 inline-flex items-center gap-1"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        สรุปผลความสำเร็จ
+                      </button>
                       {onUpdateGoal && (
                         <button
                           type="button"
@@ -933,6 +1042,17 @@ export const GrowthGoalsScreen: React.FC<{
                     currentUserName={currentUserName}
                     isAdminUser={isAdminUser}
                     isAssignedSupervisor={userCanConfirm}
+                    onSaveGoalFields={
+                      onUpdateGoal
+                        ? async (updates, logAction) => {
+                            await onUpdateGoal(goal.id, updates, logAction);
+                          }
+                        : undefined
+                    }
+                    onStartNewCycle={
+                      onUpdateGoal ? () => handleStartNewCycle(goal) : undefined
+                    }
+                    onNavigate={onNavigate}
                     onMutateMilestones={onMutateGoalMilestones}
                     onUploadEvidence={onUploadGoalEvidence}
                     onLoadEvidenceBlobUrl={onLoadGoalEvidenceBlobUrl}
@@ -1008,6 +1128,36 @@ export const GrowthGoalsScreen: React.FC<{
           </div>
         </div>
       )}
+
+      {summaryModalGoalId &&
+        (() => {
+          const targetGoal = state.goals.find((g) => g.id === summaryModalGoalId);
+          if (!targetGoal) return null;
+          const canEditSummary = Boolean(
+            onUpdateGoal &&
+              (isAdminUser ||
+                !currentUserUid ||
+                targetGoal.teacherUid === currentUserUid ||
+                targetGoal.createdByUid === currentUserUid ||
+                canCurrentUserConfirm(targetGoal))
+          );
+          return (
+            <GoalSuccessSummaryModal
+              goal={targetGoal}
+              canEdit={canEditSummary}
+              currentUserName={currentUserName}
+              onClose={() => setSummaryModalGoalId(null)}
+              onSaveAssessment={async (assessment: GoalSuccessAssessment) => {
+                if (!onUpdateGoal) return;
+                await onUpdateGoal(
+                  targetGoal.id,
+                  { successAssessment: assessment },
+                  `ประเมินสรุปผลความสำเร็จ 3 ระดับ (${assessment.overall})`
+                );
+              }}
+            />
+          );
+        })()}
     </div>
   );
 };
